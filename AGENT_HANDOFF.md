@@ -34,9 +34,29 @@
 | APK | `:app:assembleDebug` OK; minSdk 28, targetSdk 36; `uses-native-library libcdsprpc.so` present; signed with the dev key |
 | Upstream accepts the sample ABC | yes (upstream `abc_tools.parse`: 8 bars, 240/11 s) |
 | CI on GitHub | run #2 (`f2e0589`): all steps passed; `dev-latest` pre-release holds `yue2-lab.apk` (7,023,715 bytes, `com.postcog.yue2`, versionCode 3, dev-key signature SHA-256 `b5970d79…c93b`), checked by downloading the asset through the API. Run #1 (`eb79a21`) was cancelled by the next push. |
-| On the phone | **not verified.** The owner installed an early build-0 APK (old app id); the `com.postcog.yue2` build and its device-check log are not yet reported. |
+| On the phone | Build 2 (`f2e0589`) installed and run by the owner on the OnePlus 15, session `20261214-212236-772e`; log pasted into the chat. See "Physical evidence" below. |
 
 Nothing here shows NPU execution: the probe only reads capabilities.
+
+### Physical evidence: OnePlus 15, build 2, 14 Dec 2026
+
+The owner ran this on the phone. The values are FastRPC capability answers, not proof that
+anything executed on the NPU.
+
+| Item | Reported |
+|---|---|
+| SoC | `SM8850` (QTI), board `canoe`, soc_id 660, Android 16 / API 36, kernel 6.12.58 |
+| CPU | 8 cores, max 6 x 3628 MHz + 2 x 4608 MHz |
+| RAM | 15,111 MB total, **3,794 MB available at probe time**; memoryClass 256 / large 512 MB (Java heap only) |
+| GPU | Vulkan 1.4.0; `libOpenCL.so` present |
+| FastRPC | `libcdsprpc.so` loads from the app (declared via `uses-native-library`) |
+| CDSP answers (rc 0 for all) | ARCH_VER `0x8081` (v81), UNSIGNED_PD 1, HVX_128B 8, VTCM page 8 MiB x 1, DOMAIN_SUPPORT **0**, HMX depth/spatial **0**, async FastRPC 0 |
+| Song preflight | The owner's own song (native ABC with Vocal + Ins melodies and chords, about 163 s, `cot=full`) passed with no errors. Only the content-free summary is in the log. |
+
+Corrections made after this evidence (Y-5):
+- DOMAIN_SUPPORT = 0 does not mean "no cDSP", because the domain answers every other query.
+- HMX = 0 means "not reported", not absent.
+- Empty [Intro]/[Interlude]/[Outro] sections are informational, not warnings.
 
 ### Toolchain
 
@@ -57,6 +77,9 @@ yue2.cpp, llama.cpp docs) and the fixture generator script. Nothing was written 
 
 ## Next action
 
-M2: ordinary ABC to native-dialect conversion, using synthetic fixtures only; no private song
-material is needed. In parallel, pin yue2.cpp and llama.cpp revisions and inventory the YuE2
-model assets (variants, sizes, hashes, licences) for M3.
+Re-prioritised after the physical evidence: the owner's ABC is already in YuE2's native dialect,
+so the ABC converter (M2) can wait. Next is M3 discovery:
+1. Pin the yue2.cpp and llama.cpp revisions.
+2. Inventory the YuE2 model assets (variants, sizes, hashes, licences).
+3. Build yue2.cpp for Android arm64 (CPU first).
+4. Plan memory with about 3.8 GB available, which means loading stages one at a time.

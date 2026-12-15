@@ -41,7 +41,23 @@ public object NpuProbe {
         /** The same as a number (0x81 -> 81) for comparisons. */
         val hexagonArchNumber: Int? get() = hexagonArch?.drop(1)?.toIntOrNull()
 
-        val cdspPresent: Boolean get() = value(Attribute.DOMAIN_SUPPORT) == 1
+        /**
+         * The compute DSP answered. DOMAIN_SUPPORT alone is not enough: on the OnePlus 15
+         * (SM8850) it returns 0 while the same domain reports its version, HVX and VTCM.
+         */
+        val cdspPresent: Boolean
+            get() = value(Attribute.DOMAIN_SUPPORT) == 1 || hexagonArch != null || (hvxContexts ?: 0) > 0
+
+        /** Number of 128-byte HVX vector contexts. */
+        val hvxContexts: Int? get() = value(Attribute.HVX_SUPPORT_128B)
+
+        /** VTCM (on-chip NPU memory) in bytes: page size times page count. */
+        val vtcmBytes: Long?
+            get() {
+                val page = value(Attribute.VTCM_PAGE) ?: return null
+                val count = value(Attribute.VTCM_COUNT) ?: return null
+                return page.toLong() * count
+            }
 
         /**
          * Unsigned protection domains let an ordinary app run its own code on the DSP without a
@@ -49,7 +65,12 @@ public object NpuProbe {
          */
         val unsignedPd: Boolean get() = value(Attribute.UNSIGNED_PD_SUPPORT) == 1
 
-        val hmx: Boolean get() = (value(Attribute.HMX_SUPPORT_DEPTH) ?: 0) > 0
+        /**
+         * HMX (the matrix unit) as FastRPC reports it. False means "not reported", not "absent":
+         * the OnePlus 15 answers 0 here although v81 has HMX. Real use is proven by running
+         * kernels, not by this query.
+         */
+        val hmxReported: Boolean get() = (value(Attribute.HMX_SUPPORT_DEPTH) ?: 0) > 0
 
         public fun toMap(): Map<String, Any?> = linkedMapOf(
             "probe_loaded" to probeLoaded,
@@ -58,7 +79,9 @@ public object NpuProbe {
             "cdsp_present" to cdspPresent,
             "hexagon_arch" to hexagonArch,
             "unsigned_pd" to unsignedPd,
-            "hmx" to hmx,
+            "hmx_reported" to hmxReported,
+            "hvx_contexts" to hvxContexts,
+            "vtcm_bytes" to vtcmBytes,
             "raw" to answers.map { (k, v) -> k.name to linkedMapOf("rc" to "0x%x".format(v.returnCode), "value" to "0x%x".format(v.value)) }.toMap(),
         )
     }

@@ -15,5 +15,11 @@ class LyricsCheckTest {
         assertTrue(r.warnings.any { "before the first section" in it })
     }
 
+    @Test fun instrumentalSectionsAreNotWarnings() {
+        val r = LyricsCheck.analyze("[Intro]\n\n[Verse]\nla la\n[Interlude]\n[Outro]\n")
+        assertEquals(listOf("Intro", "Interlude", "Outro"), r.instrumentalSections)
+        assertTrue(r.warnings.isEmpty(), r.warnings.toString())
+    }
+
     @Test fun empty() = assertTrue(LyricsCheck.analyze("  ").warnings.any { "empty" in it })
 }

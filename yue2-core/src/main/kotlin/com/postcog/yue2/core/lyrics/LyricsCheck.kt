@@ -5,6 +5,8 @@ public data class LyricsSection(val tag: String, val lines: List<String>)
 
 public data class LyricsReport(
     val sections: List<LyricsSection>,
+    /** Sections without words whose tag names an instrumental part (Intro, Interlude, Outro, ...). */
+    val instrumentalSections: List<String>,
     /** Non-empty lines before the first section tag. */
     val untaggedLines: List<String>,
     val warnings: List<String>,
@@ -24,6 +26,13 @@ public data class LyricsReport(
  */
 public object LyricsCheck {
     private val TAG = Regex("^\\s*\\[([^\\]\\n]+)]\\s*$")
+
+    /** Tags that normally carry no words; an empty one is expected, not a mistake. */
+    private val INSTRUMENTAL = Regex(
+        "(?i)^(intro|interlude|outro|instrumental|inst|break|solo|bridge instrumental|ending|fade ?out|end)( ?\\d+)?$",
+    )
+
+    public fun isInstrumentalTag(tag: String): Boolean = INSTRUMENTAL.matches(tag.trim())
 
     public fun analyze(lyrics: String): LyricsReport {
         val sections = ArrayList<LyricsSection>()
@@ -46,8 +55,11 @@ public object LyricsCheck {
         if (lyrics.isBlank()) warnings.add("Lyrics are empty; for a song without words use an instrumental workflow")
         if (sections.isEmpty() && lyrics.isNotBlank()) warnings.add("No section tags such as [Verse] or [Chorus] were found")
         if (untagged.isNotEmpty()) warnings.add("${untagged.size} line(s) come before the first section tag")
-        for (s in sections) if (s.lines.isEmpty()) warnings.add("Section [${s.tag}] has no lines")
+        for (s in sections) {
+            if (s.lines.isEmpty() && !isInstrumentalTag(s.tag)) warnings.add("Section [${s.tag}] has no lines")
+        }
         if ('\r' in lyrics) warnings.add("Lyrics contain Windows line endings (\\r); they are passed to the model as-is")
-        return LyricsReport(sections, untagged, warnings)
+        val instrumental = sections.filter { it.lines.isEmpty() && isInstrumentalTag(it.tag) }.map { it.tag }
+        return LyricsReport(sections, instrumental, untagged, warnings)
     }
 }
