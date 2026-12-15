@@ -1,0 +1,3 @@
+[submodule "third_party/yue2.cpp"]
+	path = third_party/yue2.cpp
+	url = https://github.com/ServeurpersoCom/yue2.cpp

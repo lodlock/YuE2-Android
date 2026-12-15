@@ -1,0 +1,65 @@
+package com.postcog.yue2.core.engine
+
+import com.postcog.yue2.core.diag.Json
+import com.postcog.yue2.core.protocol.Cot
+import com.postcog.yue2.core.protocol.SongRequest
+import com.postcog.yue2.core.protocol.YuE2Tokens
+import kotlin.math.ceil
+
+/** Engine-side settings that are not part of YuE2's prompt. */
+public data class EngineOptions(
+    /** Target length in seconds: the semantic stage stops at this budget. */
+    val durationSeconds: Double,
+    /** Flow-matching ODE steps (upstream default 32). */
+    val steps: Int = 32,
+    /** "mp3", "wav16", "wav24" or "wav32". */
+    val outputFormat: String = "mp3",
+) {
+    init {
+        require(durationSeconds > 0 && durationSeconds <= 600) { "duration must be in (0, 600] seconds" }
+        require(steps in 1..200) { "steps must be in 1..200" }
+        require(outputFormat in setOf("mp3", "wav16", "wav24", "wav32")) { "unknown output format" }
+    }
+}
+
+/** Builds yue2.cpp's request JSON (field names from its request.cpp) and sizes the KV cache. */
+public object EngineRequest {
+    /** Semantic codec frames per second of audio. */
+    public const val FRAME_RATE: Int = 25
+
+    public fun toJson(request: SongRequest, options: EngineOptions): String {
+        val map = linkedMapOf<String, Any?>(
+            "style" to request.style,
+            "lyrics" to request.lyrics,
+            "cot" to request.cot.wire,
+            "duration" to options.durationSeconds,
+            // YuE2's release draws tokens and noise from one seed; yue2.cpp splits them. Same value.
+            "lm_seed" to request.seed,
+            "seed" to request.seed,
+            "steps" to options.steps,
+            "output_format" to options.outputFormat,
+        )
+        request.abc?.let { map["abc"] = it }
+        request.cfgScale?.let { map["cfg_scale"] = it }
+        return Json.write(map)
+    }
+
+    /**
+     * KV-cache length to allocate. The full context (24,576) costs about 2.7 GB on its own, so the
+     * cache is sized to the job: an upper estimate of the prompt (no tokenizer here: two
+     * characters per token is pessimistic for BPE), the score budget when the model plans one,
+     * and the semantic frames of the target duration, rounded up to 1,024.
+     */
+    public fun maxSeq(request: SongRequest, options: EngineOptions): Int {
+        val textChars = request.style.length + request.lyrics.length + (request.abc?.length ?: 0) + 256
+        val prompt = textChars / 2 + 64
+        val plan = if (request.cot != Cot.OFF && request.abc == null) 4096 else 0
+        val semantic = ceil(options.durationSeconds * FRAME_RATE).toInt() + 64
+        val total = prompt + plan + semantic
+        val rounded = ((total + 1023) / 1024) * 1024
+        return rounded.coerceIn(2048, YuE2Tokens.CONTEXT)
+    }
+
+    /** KV memory estimate in MB, scaled from yue2.cpp's measured 2,688 MB at the full context. */
+    public fun kvMegabytes(maxSeq: Int): Int = (2688L * maxSeq / YuE2Tokens.CONTEXT).toInt()
+}

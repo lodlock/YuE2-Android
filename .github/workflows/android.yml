@@ -22,6 +22,8 @@ jobs:
       YUE2_GIT_SHA: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          submodules: recursive
 
       - uses: actions/setup-java@v6
         with:
