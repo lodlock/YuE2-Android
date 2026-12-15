@@ -67,6 +67,26 @@ played the audio.
 Engine peak RSS 1,238 MB (CPU run: 3,242 MB): the weights live in FastRPC shared buffers, which
 RSS does not fully count, so RSS is not the memory footprint on the NPU path. Thermal "none".
 
+### Physical evidence: owner's song on the NPU (build 11, same session, Q8_0)
+
+Q8_0 backbone downloaded in the app (3,810,232,064 B, SHA-256 verified, 13.0 MB/s over 4
+connections). Owner's song (3,731 prompt tokens), NPU only, 8 threads, 32 steps.
+
+| Run | Total | Prefill | Decode | NAR | VAE | Thermal |
+|---|---|---|---|---|---|---|
+| 30 s (Q8_0) | **85.2 s** (CPU build 7, Q5: 3,982 s) | 2.0 s (1,839 tok/s) | 48.9 ms/token | 27.1 s: 693 frames 600 ms/step, 57 frames 248 ms/step | 9.2 s (2 tiles) | none, ends "light" |
+| Full 167 s (Q8_0) | **503.7 s** (8.4 min; 3.02 s per audio second) | 1.9 s | 232.5 s for 4,175 tokens (55.7 ms/token) | 168.8 s: 2,229 frames 2.84 s/step, 1,946 frames 2.43 s/step | 90.1 s (9 tiles, CPU 4+ cores busy) | none → light → moderate (~90 s) → severe (~300 s); battery 31 → 42 °C while charging; CPU clocks down to 787–1,113 MHz |
+
+Placement: LM 112/113 matmuls on HTP0 (one matmul on CPU every token), NAR 116/116, VAE 6/6 with
+ADD/MUL/SIN/COL2IM_1D on CPU (135–153 splits). Owner reference: geode, fp16, 4 min of song in
+14 min (3.5 s per audio second); different precision and length, not a like-for-like comparison.
+
+Observations: (1) VAE is 18% of the full run and slows under heat because its non-matmul ops run
+on the throttled CPU. (2) NAR steps drifted +10–17% within each chunk as heat rose. (3) Between NAR
+chunks yue2.cpp reloads the LM for 4.4 s (load, prefix, unload). (4) Q8_0 LM 2,195 MB + KV 896 MB
+= 3.09 GB of the 3.35 GB DSP window: a longer song at Q8_0 would not fit (Q5_K_M has ~0.65 GB
+more room). (5) The phone was charging, which adds heat.
+
 ### Status rows (M4)
 
 | Row | State |
@@ -75,8 +95,8 @@ RSS does not fully count, so RSS is not the memory footprint on the NPU path. Th
 | Native build | pass (local, NDK 30 + Hexagon SDK 6.7.0.1) |
 | APK build/signature | pass: CI run #11 (`15fe25b`), dev key, `yue2-lab.apk` 20,413,965 B on dev-latest; CI check confirms the four `libggml-htp-v*.so` |
 | Installed app | build 11 installed on OnePlus 15 |
-| Physical inference on NPU | pass for the speed test: all three stages ran their matmuls on HTP0 (placement lines); own song pending |
-| Resource acceptance | not assessed |
+| Physical inference on NPU | pass: speed test, owner song 30 s (85 s) and full 167 s (504 s), all on HTP0 per placement lines; listening check pending |
+| Resource acceptance | not met yet: full song reaches thermal "severe"; Q8_0 near the DSP window at 167 s |
 | Distribution clearance (DSP libraries) | **pending** |
 | Integration acceptance (LODNARB) | not started |
 
