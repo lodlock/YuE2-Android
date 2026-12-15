@@ -57,10 +57,13 @@ jobs:
           df -h "$RUNNER_TEMP" | tail -1
           img="ghcr.io/snapdragon-toolchain/arm64-android@${HEXAGON_IMAGE_DIGEST}"
           docker pull -q "$img"
-          id=$(docker create "$img")
+          cid=$(docker create "$img")
           mkdir -p "$RUNNER_TEMP/hexagon"
-          docker cp "$id:/opt/hexagon/6.7.0.0" "$RUNNER_TEMP/hexagon/"
-          docker rm "$id" > /dev/null
+          # The image's folders are read-only and root-owned: unpack as root, then hand them over.
+          docker cp "$cid:/opt/hexagon/6.7.0.0" - | sudo tar -x -C "$RUNNER_TEMP/hexagon"
+          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/hexagon"
+          chmod -R u+w "$RUNNER_TEMP/hexagon"
+          docker rm "$cid" > /dev/null
           docker rmi "$img" > /dev/null
           du -sh "$RUNNER_TEMP/hexagon/6.7.0.0"
 
