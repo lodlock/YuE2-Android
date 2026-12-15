@@ -210,7 +210,8 @@ static std::string generate(const std::string & request_json,
                             const std::string & vae_path,
                             const std::string & out_base,
                             int                 max_seq,
-                            const std::string & device_mode) {
+                            const std::string & device_mode,
+                            int                 split_layer) {
     Yue2Request r;
     request_init(&r);
     if (!request_parse_json(&r, request_json.c_str())) return failure("request", "request JSON rejected by yue2.cpp");
@@ -225,6 +226,30 @@ static std::string generate(const std::string & request_json,
     std::string device;
     std::string device_error = select_device(device_mode, &device);
     if (!device_error.empty()) return failure("device", device_error);
+
+    // Two NPU sessions (yue2_split.h, patch yue2-two-sessions): the app asks for it only when one
+    // session's memory window is too small for the job, and the service then started ggml-hexagon
+    // with GGML_HEXAGON_DEVICES=2. A missing second session fails the job: never a quiet single one.
+    yue2_split_layer = 0;
+    // Host tests only: YUE2_TEST_SPLIT_DEVICE=CPU runs the split code paths on a second CPU
+    // backend, whose output must match an unsplit run bit for bit. The app never sets it.
+    const char * test_split = getenv("YUE2_TEST_SPLIT_DEVICE");
+    if (test_split && *test_split) {
+        yue2_split_device = test_split;
+        fprintf(stderr, "[Engine] TEST: split device %s\n", test_split);
+    }
+    if (split_layer > 0 && (device != "CPU" || (test_split && *test_split))) {
+        if (!ggml_backend_dev_by_name(yue2_split_device)) {
+            fprintf(stderr, "[Engine] two NPU sessions required but %s is not available\n", yue2_split_device);
+            return failure("device", std::string("the second NPU session (") + yue2_split_device +
+                                         ") did not open; see the ggml-hex lines");
+        }
+        yue2_split_layer = split_layer;
+        fprintf(stderr, "[Engine] two NPU sessions: layers 0..%d on %s, %d.. on %s\n", split_layer - 1,
+                device.c_str(), split_layer, yue2_split_device);
+    } else if (split_layer > 0) {
+        fprintf(stderr, "[Engine] two NPU sessions requested, but the job runs on the CPU: no split\n");
+    }
 
     fprintf(stderr, "[Engine] yue2.cpp %s, max_seq %d, cot %s, duration %.1f s, steps %d, seeds %lld/%lld\n", YUE2_VERSION,
             max_seq, r.cot.c_str(), r.duration, r.steps, (long long) r.lm_seed, (long long) r.seed);
@@ -286,7 +311,7 @@ static std::string generate(const std::string & request_json,
     char nums[256];
     snprintf(nums, sizeof(nums),
              "\"device\":\"%s\",\"seconds\":%.3f,\"frames\":%d,\"truncated\":%s,\"lm_seed\":%lld,\"seed\":%lld,\"score_generated\":%s,\"faded_s\":%.2f",
-             device.c_str(), (double) song.T_audio / YUE2_SAMPLE_RATE, song.T_lat, song.truncated ? "true" : "false",
+             (yue2_split_layer > 0 ? device + "+" + yue2_split_device : device).c_str(), (double) song.T_audio / YUE2_SAMPLE_RATE, song.T_lat, song.truncated ? "true" : "false",
              (long long) replay.lm_seed, (long long) replay.seed,
              r.cot != "off" && r.abc.empty() && !song.score.empty() ? "true" : "false", faded_s);
     return "{\"ok\":true," + std::string(nums) + ",\"audio\":\"" + json_escape(audio_path) + "\",\"score\":\"" +
@@ -300,7 +325,8 @@ extern "C" JNIEXPORT jstring JNICALL
 Java_com_postcog_yue2_runtime_engine_NativeEngine_nativeGenerate(JNIEnv * env, jclass, jstring request_json,
                                                                   jstring model_path, jstring vae_path,
                                                                   jstring out_base, jint max_seq, jint cpu_threads,
-                                                                  jstring device_mode, jobject listener) {
+                                                                  jstring device_mode, jint split_layer,
+                                                                  jobject listener) {
     if (g_busy.exchange(true)) return env->NewStringUTF(failure("busy", "a generation is already running").c_str());
     g_cancel = false;
     yue2_cpu_threads_override = cpu_threads > 0 ? (int) cpu_threads : 0;  // see CMakeLists.txt
@@ -315,7 +341,7 @@ Java_com_postcog_yue2_runtime_engine_NativeEngine_nativeGenerate(JNIEnv * env, j
     std::string result;
     try {
         result = generate(jstr(env, request_json), jstr(env, model_path), jstr(env, vae_path), jstr(env, out_base),
-                          (int) max_seq, jstr(env, device_mode));
+                          (int) max_seq, jstr(env, device_mode), (int) split_layer);
     } catch (const std::bad_alloc &) {
         result = failure("memory", "out of memory (std::bad_alloc)");
     } catch (const std::exception & e) {

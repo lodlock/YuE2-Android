@@ -19,6 +19,7 @@ import androidx.core.content.FileProvider
 import com.postcog.yue2.core.engine.ComputeDevice
 import com.postcog.yue2.core.engine.NpuMemoryCheck
 import com.postcog.yue2.core.engine.NpuPowerMode
+import com.postcog.yue2.core.engine.NpuSessions
 import com.postcog.yue2.core.engine.EngineOptions
 import com.postcog.yue2.core.engine.EngineRequest
 import com.postcog.yue2.core.models.ModelAsset
@@ -54,6 +55,7 @@ class EngineSections(
     private lateinit var threadsSpinner: Spinner
     private lateinit var deviceSpinner: Spinner
     private lateinit var powerSpinner: Spinner
+    private lateinit var sessionsSpinner: Spinner
     private lateinit var estimateOut: TextView
     private lateinit var progress: ProgressBar
     private lateinit var genOut: TextView
@@ -121,6 +123,13 @@ class EngineSections(
         })
         col.addView(a.note("NPU power: Burst is fastest but a full song made the phone hot (thermal \"severe\" after about " +
             "five minutes). Sustained holds steadier clocks; Balanced runs coolest and slowest."))
+        sessionsSpinner = Spinner(a).apply {
+            adapter = ArrayAdapter(a, android.R.layout.simple_spinner_dropdown_item, NpuSessions.entries.map { it.label })
+            setSelection(NpuSessions.fromWire(prefs.getString("npu_sessions", null)).ordinal)
+        }
+        col.addView(labelled("NPU sessions", sessionsSpinner))
+        col.addView(a.note("One NPU session can hold about 3.2 GB. A longer song or a bigger model can use a second " +
+            "session, with the model split between the two (new: the quick speed test with \"Two sessions\" tries it)."))
         col.addView(LinearLayout(a).apply {
             orientation = LinearLayout.HORIZONTAL
             addView(labelled("CPU threads", threadsSpinner), LinearLayout.LayoutParams(0, -2, 1f))
@@ -166,6 +175,7 @@ class EngineSections(
             .putInt("threads", THREADS[threadsSpinner.selectedItemPosition])
             .putString("device", device().wire)
             .putString("power_mode", powerMode().wire)
+            .putString("npu_sessions", sessions().wire)
             .apply()
     }
     fun onDestroy() { player?.release(); player = null }
@@ -175,11 +185,13 @@ class EngineSections(
         addView(a.note(label)); addView(v)
     }
 
-    private fun deviceName(d: String?) = when (d) { "HTP0" -> "the NPU (HTP0)"; null -> "?"; else -> d }
+    private fun deviceName(d: String?) = when (d) { "HTP0" -> "the NPU (HTP0)"; "HTP0+HTP1" -> "the NPU (two sessions, HTP0+HTP1)"; null -> "?"; else -> d }
 
     private fun device() = ComputeDevice.entries[deviceSpinner.selectedItemPosition]
 
     private fun powerMode() = NpuPowerMode.entries[powerSpinner.selectedItemPosition]
+
+    private fun sessions() = NpuSessions.entries[sessionsSpinner.selectedItemPosition]
 
     private fun backbone() = ModelManifest.BACKBONES[backboneSpinner.selectedItemPosition]
 
@@ -245,6 +257,7 @@ class EngineSections(
             cpuThreads = THREADS[threadsSpinner.selectedItemPosition],
             device = device(),
             powerMode = powerMode(),
+            npuSessions = sessions(),
         )
     } catch (e: Exception) {
         genOut.text = "❌ Duration must be 1–600 seconds and steps 1–200."
@@ -266,9 +279,10 @@ class EngineSections(
         val req = result.request ?: run { estimateOut.text = "Check the song first: it is not valid yet."; return null }
         val opt = options() ?: return null
         val seq = EngineRequest.maxSeq(req, opt)
-        val mem = NpuMemoryCheck.check(req, opt, backbone().sizeBytes)
+        val mem = NpuMemoryCheck.plan(req, opt, backbone().sizeBytes)
         val npu = if (opt.device == ComputeDevice.CPU) "" else if (mem.fits) {
-            "\nNPU: fits, ${mem.headroomMb} MB to spare."
+            if (mem.sessions == 2) "\nNPU: fits two sessions (split at layer ${mem.splitLayer}; new, not yet measured on a phone)."
+            else "\nNPU: fits one session, ${mem.one.headroomMb} MB to spare."
         } else {
             val longest = NpuMemoryCheck.longestFittingSeconds(req, opt, backbone().sizeBytes)
             "\n⚠️ NPU: does not fit; the job will be refused. " +
@@ -332,9 +346,9 @@ class EngineSections(
         val req = SongRequest(com.postcog.yue2.core.Samples.STYLE, com.postcog.yue2.core.Samples.LYRICS,
             com.postcog.yue2.core.protocol.Cot.FULL, abc = com.postcog.yue2.core.Samples.ABC)
         val opt = EngineOptions(durationSeconds = 5.0, steps = 8, outputFormat = "mp3", cpuThreads = threads, device = device(),
-            powerMode = powerMode())
+            powerMode = powerMode(), npuSessions = sessions())
         diag.info("speed_test", "quick speed test", mapOf("cpu_threads" to threads, "device" to device().wire,
-            "power_mode" to powerMode().wire, "backbone" to backbone().id))
+            "power_mode" to powerMode().wire, "npu_sessions" to sessions().wire, "backbone" to backbone().id))
         val err = jobs.generate(req, opt, backbone(), ModelManifest.VAE_F32)
         if (err != null) genOut.text = "❌ $err"
         player?.release(); player = null

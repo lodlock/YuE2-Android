@@ -113,12 +113,14 @@ string(REPLACE "${YUE2_INIT_OLD}" "${YUE2_INIT_OLD}    yue2_current_label = labe
 # Placement report (our own file, MIT): wraps ggml_backend_sched_alloc_graph for the modules.
 string(APPEND YUE2_BACKEND_H "\n#include \"yue2_hooks.h\"  // YuE2-Android patch\n")
 string(APPEND YUE2_BACKEND_H "\n#include \"yue2_placement.h\"  // YuE2-Android patch\n")
+string(APPEND YUE2_BACKEND_H "\n#include \"yue2_split.h\"  // YuE2-Android patch\n")
 file(WRITE "${YUE2_SRC}/backend.h" "${YUE2_BACKEND_H}")
 # Source patches (ours, MIT, in third_party/patches), applied in order to the copy; paths are
 # relative to the yue2.cpp root (a/src/...). One that no longer applies stops the build.
 set(YUE2_SRC_PATCHES
     "${YUE2_DIR}/../patches/yue2-lm-head-window.patch"
-    "${YUE2_DIR}/../patches/yue2-vae-row-split.patch")
+    "${YUE2_DIR}/../patches/yue2-vae-row-split.patch"
+    "${YUE2_DIR}/../patches/yue2-two-sessions.patch")
 find_program(YUE2_PATCH_EXE patch REQUIRED)
 foreach(P ${YUE2_SRC_PATCHES})
     execute_process(COMMAND "${YUE2_PATCH_EXE}" -p2 --forward --batch -i "${P}"

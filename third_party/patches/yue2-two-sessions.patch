@@ -1,0 +1,284 @@
+YuE2-Android build-time patch for yue2.cpp (pinned at 1c5453a). MIT, like yue2.cpp.
+Two NPU sessions (see yue2-runtime/src/main/cpp/yue2_split.h). When the engine sets
+yue2_split_layer > 0, the backbone's layers from that index on (LM and NAR alike, with the KV
+cache of those layers), the LM head and the final norms load on a second ggml-hexagon session
+(HTP1), each with an address space of its own; the rest stays on the first. The LM and NAR then
+schedule over both sessions and the CPU, and the LM's static decode graph stops running a whole
+graph on one backend when the scheduler holds two NPU sessions. Off (yue2_split_layer = 0), the
+code paths are those of yue2.cpp. Applied after yue2-lm-head-window.patch.
+
+diff -ru a/src/nar.h b/src/nar.h
+--- a/src/nar.h
++++ b/src/nar.h
+@@ -56,6 +56,8 @@
+     struct ggml_tensor * time_w1, *time_b1;         // [H, H], [H]
+ 
+     WeightCtx             wctx;
++    WeightCtx             wctx2;     // YuE2-Android patch: layers from yue2_split_layer on, and the output side
++    ggml_backend_t        backend2;  // YuE2-Android patch: the second NPU session, or null
+     struct ggml_context * input_ctx;  // shape-constant inputs, outside the graph allocation
+     ggml_backend_buffer_t input_buf;
+     ggml_backend_t        backend;
+@@ -140,6 +142,11 @@
+     n->backend        = bp.backend;
+     n->cpu_backend    = bp.cpu_backend;
+     n->sched          = backend_sched_new(bp, YUE2_NAR_GRAPH_NODES);
++    n->backend2       = yue2_split_backend("NAR");  // YuE2-Android patch
++    if (n->backend2) {
++        ggml_backend_sched_free(n->sched);
++        n->sched = yue2_split_sched_new(bp, n->backend2, YUE2_NAR_GRAPH_NODES);
++    }
+     n->use_flash_attn = bp.has_gpu;
+ 
+     // layers * 11 + vae2llm(2) + llm2vae(2) + time embedder(4)
+@@ -149,15 +156,29 @@
+     }
+ 
+     wctx_init(&n->wctx, 9 + n->cfg.n_layers * 11);
++    // YuE2-Android patch (two NPU sessions): layers from the split on, the final norm and the
++    // output projection on the second session, so activations cross once per pass
++    WeightCtx * tail = &n->wctx;
++    if (n->backend2) {
++        if (!adapters.empty() || yue2_split_layer >= n->cfg.n_layers) {
++            fprintf(stderr, "[Split] FATAL: %s\n", adapters.empty() ? "split layer past the last NAR layer"
++                                                                    : "adapters are not supported with two sessions");
++            gf_close(&gf);
++            return false;
++        }
++        wctx_init(&n->wctx2, 9 + n->cfg.n_layers * 11);
++        tail = &n->wctx2;
++    }
+ 
+     for (int l = 0; l < n->cfg.n_layers; l++) {
+-        nar_load_layer(&n->wctx, gf, &n->layers[l], "model.layers." + std::to_string(l), l);
++        nar_load_layer(yue2_split_on_second(l) && n->backend2 ? &n->wctx2 : &n->wctx, gf, &n->layers[l],
++                       "model.layers." + std::to_string(l), l);
+     }
+-    n->final_norm = gf_load_tensor_f32(&n->wctx, gf, "model.norm.weight");
++    n->final_norm = gf_load_tensor_f32(tail, gf, "model.norm.weight");
+     n->vae2llm_w  = gf_load_tensor(&n->wctx, gf, "vae2llm.weight");
+     n->vae2llm_b  = gf_load_tensor_f32(&n->wctx, gf, "vae2llm.bias");
+-    n->llm2vae_w  = gf_load_tensor(&n->wctx, gf, "llm2vae.weight");
+-    n->llm2vae_b  = gf_load_tensor_f32(&n->wctx, gf, "llm2vae.bias");
++    n->llm2vae_w  = gf_load_tensor(tail, gf, "llm2vae.weight");
++    n->llm2vae_b  = gf_load_tensor_f32(tail, gf, "llm2vae.bias");
+     n->time_w0    = gf_load_tensor(&n->wctx, gf, "time_embedder.mlp.0.weight");
+     n->time_b0    = gf_load_tensor_f32(&n->wctx, gf, "time_embedder.mlp.0.bias");
+     n->time_w1    = gf_load_tensor(&n->wctx, gf, "time_embedder.mlp.2.weight");
+@@ -167,11 +188,16 @@
+         gf_close(&gf);
+         return false;
+     }
+-    if (!wctx_alloc(&n->wctx, n->backend)) {
++    if (!wctx_alloc(&n->wctx, n->backend) || (n->backend2 && !wctx_alloc(&n->wctx2, n->backend2))) {
+         fprintf(stderr, "[NAR] FATAL: failed to allocate weights\n");
+         gf_close(&gf);
+         return false;
+     }
++    if (n->backend2) {  // YuE2-Android patch
++        fprintf(stderr, "[Split] NAR weights: %.1f MB on the first session, %.1f MB on %s\n",
++                ggml_backend_buffer_get_size(n->wctx.buffer) / 1048576.0,
++                ggml_backend_buffer_get_size(n->wctx2.buffer) / 1048576.0, yue2_split_device);
++    }
+     gf_close(&gf);
+     fprintf(stderr, "[NAR] Loaded: %d layers, latent_dim=%d, timestep_shift=%.3f\n", n->cfg.n_layers, n->latent_dim,
+             n->timestep_shift);
+@@ -582,6 +608,10 @@
+         ggml_backend_sched_free(n->sched);
+     }
+     wctx_free(&n->wctx);
++    wctx_free(&n->wctx2);  // YuE2-Android patch
++    if (n->backend2) {
++        ggml_backend_free(n->backend2);
++    }
+     backend_release(n->backend, n->cpu_backend);
+     *n = {};
+ }
+diff -ru a/src/qwen3-lm.h b/src/qwen3-lm.h
+--- a/src/qwen3-lm.h
++++ b/src/qwen3-lm.h
+@@ -76,6 +76,9 @@
+     struct ggml_tensor *  v[QW3LM_MAX_KV_SETS][QW3LM_MAX_LAYERS];
+     int                   pos[QW3LM_MAX_KV_SETS];
+     int                   n_sets;
++    // YuE2-Android patch (two NPU sessions): the layers from yue2_split_layer on, on the second
++    struct ggml_context * ctx2;
++    ggml_backend_buffer_t buf2;
+ };
+ 
+ struct Qwen3LM {
+@@ -96,6 +99,10 @@
+     ggml_backend_t       backend;
+     ggml_backend_t       cpu_backend;
+     ggml_backend_sched_t sched;
++    // YuE2-Android patch (two NPU sessions, yue2_split.h): the layers from yue2_split_layer on,
++    // the final norm and the LM head, in a weight context of their own on the second session
++    WeightCtx            wctx2;
++    ggml_backend_t       backend2;
+     bool                 use_flash_attn;
+     bool                 clamp_fp16;  // clamp hidden state on sub-Ampere CUDA (FP16 accumulation overflow)
+ 
+@@ -205,6 +212,11 @@
+     m->backend        = bp.backend;
+     m->cpu_backend    = bp.cpu_backend;
+     m->sched          = backend_sched_new(bp, 8192);
++    m->backend2       = yue2_split_backend("LM");  // YuE2-Android patch
++    if (m->backend2) {
++        ggml_backend_sched_free(m->sched);
++        m->sched = yue2_split_sched_new(bp, m->backend2, 8192);
++    }
+     m->use_flash_attn = bp.has_gpu;
+     m->clamp_fp16     = false;
+ }
+@@ -224,6 +236,14 @@
+     if (kv->ctx) {
+         ggml_free(kv->ctx);
+     }
++    if (kv->buf2) {
++        ggml_backend_buffer_free(kv->buf2);
++    }
++    if (kv->ctx2) {
++        ggml_free(kv->ctx2);
++    }
++    kv->buf2   = nullptr;
++    kv->ctx2   = nullptr;
+     kv->buf    = nullptr;
+     kv->ctx    = nullptr;
+     kv->n_sets = 0;
+@@ -245,11 +265,16 @@
+     size_t                  ctx_size  = (size_t) n_tensors * ggml_tensor_overhead() + 1024;
+     struct ggml_init_params gp        = { ctx_size, NULL, true };
+     kv->ctx                           = ggml_init(gp);
++    const bool split                  = yue2_split_active() && yue2_split_layer < L;  // YuE2-Android patch
++    if (split) {
++        kv->ctx2 = ggml_init(gp);
++    }
+ 
+     for (int l = 0; l < L; l++) {
+         // 4D batched tensors (allocated by backend)
+-        kv->k4[l] = ggml_new_tensor_4d(kv->ctx, GGML_TYPE_F16, D, S, Nkv, n_sets);
+-        kv->v4[l] = ggml_new_tensor_4d(kv->ctx, GGML_TYPE_F16, D, S, Nkv, n_sets);
++        struct ggml_context * lctx = split && l >= yue2_split_layer ? kv->ctx2 : kv->ctx;
++        kv->k4[l] = ggml_new_tensor_4d(lctx, GGML_TYPE_F16, D, S, Nkv, n_sets);
++        kv->v4[l] = ggml_new_tensor_4d(lctx, GGML_TYPE_F16, D, S, Nkv, n_sets);
+         char name[64];
+         snprintf(name, sizeof(name), "kv_k4_%d", l);
+         ggml_set_name(kv->k4[l], name);
+@@ -259,8 +284,8 @@
+         // 3D views per set
+         for (int s = 0; s < n_sets; s++) {
+             size_t off  = (size_t) s * D * S * Nkv * ggml_type_size(GGML_TYPE_F16);
+-            kv->k[s][l] = ggml_view_3d(kv->ctx, kv->k4[l], D, S, Nkv, kv->k4[l]->nb[1], kv->k4[l]->nb[2], off);
+-            kv->v[s][l] = ggml_view_3d(kv->ctx, kv->v4[l], D, S, Nkv, kv->v4[l]->nb[1], kv->v4[l]->nb[2], off);
++            kv->k[s][l] = ggml_view_3d(lctx, kv->k4[l], D, S, Nkv, kv->k4[l]->nb[1], kv->k4[l]->nb[2], off);
++            kv->v[s][l] = ggml_view_3d(lctx, kv->v4[l], D, S, Nkv, kv->v4[l]->nb[1], kv->v4[l]->nb[2], off);
+         }
+     }
+     for (int s = 0; s < n_sets; s++) {
+@@ -277,6 +302,18 @@
+     // and the masked tail must read finite values, never uninitialized F16
+     // bit patterns that can decode to NaN.
+     ggml_backend_buffer_clear(kv->buf, 0);
++    if (split) {  // YuE2-Android patch
++        kv->buf2 = ggml_backend_alloc_ctx_tensors_from_buft(kv->ctx2, ggml_backend_dev_buffer_type(yue2_split_dev()));
++        if (!kv->buf2) {
++            fprintf(stderr, "[LM-KV] FATAL: failed to allocate the KV cache of layers %d.. on %s\n", yue2_split_layer,
++                    yue2_split_device);
++            return false;
++        }
++        ggml_backend_buffer_clear(kv->buf2, 0);
++        fprintf(stderr, "[Split] KV cache: %.1f MB on the first session, %.1f MB on %s\n",
++                ggml_backend_buffer_get_size(kv->buf) / 1048576.0, ggml_backend_buffer_get_size(kv->buf2) / 1048576.0,
++                yue2_split_device);
++    }
+ 
+     size_t kv_bytes = (size_t) n_sets * L * 2 * D * S * Nkv * ggml_type_size(GGML_TYPE_F16);
+     fprintf(stderr, "[LM-KV] Allocated %d sets x %d layers (4D batched), %.1f MB\n", n_sets, L,
+@@ -352,9 +389,21 @@
+     // embed(1) + lm_head(1) + layers * 11 + final_norm(1) = 3 + n_layers * 11
+     int n_tensors = 3 + c.n_layers * 11;
+     wctx_init(&m->wctx, n_tensors);
++    // YuE2-Android patch (two NPU sessions): the tail of the model goes to the second session
++    WeightCtx * tail = &m->wctx;
++    if (m->backend2) {
++        if (!adapters.empty() || yue2_split_layer >= c.n_layers) {
++            fprintf(stderr, "[Split] FATAL: %s\n", adapters.empty() ? "split layer past the last layer"
++                                                                    : "adapters are not supported with two sessions");
++            gf_close(&gf);
++            return false;
++        }
++        wctx_init(&m->wctx2, n_tensors);
++        tail = &m->wctx2;
++    }
+ 
+     m->embed_tokens = gf_load_tensor(&m->wctx, gf, "model.embed_tokens.weight");
+-    m->lm_head      = c.tie_embeddings ? m->embed_tokens : gf_load_tensor(&m->wctx, gf, "lm_head.weight");
++    m->lm_head      = c.tie_embeddings ? m->embed_tokens : gf_load_tensor(tail, gf, "lm_head.weight");
+     if (!c.tie_embeddings && yue2_lm_head_window_rows > 0) {  // YuE2-Android patch
+         const struct ggml_tensor * full = ggml_get_tensor(gf.meta, "lm_head.weight");
+         const int64_t row0 = yue2_lm_head_window_row0, rows = yue2_lm_head_window_rows;
+@@ -368,7 +417,7 @@
+         for (int d = 2; d < GGML_MAX_DIMS; d++) {
+             win->nb[d] = win->nb[d - 1] * win->ne[d - 1];
+         }
+-        WeightCtx::PendingCopy & pc = m->wctx.pending.back();
++        WeightCtx::PendingCopy & pc = tail->pending.back();
+         pc.src    = (const uint8_t *) pc.src + (size_t) row0 * full->nb[1];
+         pc.nbytes = ggml_nbytes(win);
+         m->lm_head_row0 = (int) row0;
+@@ -377,19 +426,28 @@
+                 (long long) row0, (long long) (row0 + rows), (long long) full->ne[1],
+                 ggml_nbytes(win) / 1048576.0, ggml_nbytes(full) / 1048576.0);
+     }
+-    m->final_norm   = gf_load_tensor_f32(&m->wctx, gf, "model.norm.weight");
++    m->final_norm   = gf_load_tensor_f32(tail, gf, "model.norm.weight");
+ 
+     for (int i = 0; i < c.n_layers; i++) {
+         char prefix[64];
+         snprintf(prefix, sizeof(prefix), "model.layers.%d", i);
+-        qwen3_load_layer(&m->wctx, gf, &m->layers[i], prefix, i);
++        qwen3_load_layer(yue2_split_on_second(i) && m->backend2 ? &m->wctx2 : &m->wctx, gf, &m->layers[i], prefix, i);
+     }
+ 
+     if (!adapter_merge(&m->wctx, gf, m->backend, ADAPTER_AR, adapters)) {
+         gf_close(&gf);
+         return false;
+     }
+-    wctx_alloc(&m->wctx, m->backend);
++    if (!wctx_alloc(&m->wctx, m->backend) || (m->backend2 && !wctx_alloc(&m->wctx2, m->backend2))) {
++        fprintf(stderr, "[LM-Load] FATAL: weights do not fit%s\n", m->backend2 ? " (two-session split)" : "");
++        gf_close(&gf);
++        return false;
++    }
++    if (m->backend2) {  // YuE2-Android patch
++        fprintf(stderr, "[Split] LM weights: %.1f MB on the first session, %.1f MB on %s\n",
++                ggml_backend_buffer_get_size(m->wctx.buffer) / 1048576.0,
++                ggml_backend_buffer_get_size(m->wctx2.buffer) / 1048576.0, yue2_split_device);
++    }
+     gf_close(&gf);
+ 
+     // Persistent graph arenas
+@@ -893,5 +951,9 @@
+     }
+     backend_release(m->backend, m->cpu_backend);
+     wctx_free(&m->wctx);
++    wctx_free(&m->wctx2);  // YuE2-Android patch
++    if (m->backend2) {
++        ggml_backend_free(m->backend2);
++    }
+     *m = {};
+ }
+diff -ru a/src/static-graph.h b/src/static-graph.h
+--- a/src/static-graph.h
++++ b/src/static-graph.h
+@@ -32,7 +32,9 @@
+                                ggml_backend_t       backend,
+                                ggml_backend_sched_t sched,
+                                struct ggml_cgraph * gf) {
+-    if (static_graph_backend_supports(backend, gf)) {
++    // YuE2-Android patch: a scheduler over two NPU sessions (yue2_split.h) must place each op by
++    // where its weights live, never run the whole graph on one session
++    if (ggml_backend_sched_get_n_backends(sched) <= 2 && static_graph_backend_supports(backend, gf)) {
+         sg->galloc = ggml_gallocr_new(ggml_backend_get_default_buffer_type(backend));
+         if (sg->galloc && ggml_gallocr_alloc_graph(sg->galloc, gf)) {
+             sg->direct = true;

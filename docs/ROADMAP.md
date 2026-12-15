@@ -38,8 +38,10 @@ ABC with chords and `cot = melody` for one without. This is upstream behaviour, 
   NPU memory window, and the CPU matmuls named in the log. Build 16 on the phone: 167 s at Q8_0
   in 535 s on Sustained, thermal moderate. Build 17: the music-token LM head and the long VAE
   broadcasts moved to the NPU (yue2 src patches), FLAC output, and a fade-out when the length cap
-  cuts a song. Next: two DSP sessions for Q8_0/fp16 at 6 min, then BF16 weights and the OpenCL
-  GPU backend for comparison.
+  cuts a song, and two NPU sessions (patch yue2-two-sessions: the backbone split by layer
+  across HTP0 and HTP1, each with its own ~3.2 GB window; Automatic uses it only when one session
+  is too small, so Q8_0 can reach 6 min). Next: confirm on the phone, then BF16/fp16 weights and
+  the OpenCL GPU backend for comparison.
 - [ ] **M5: LODNARB module.** A versioned, typed job API (probe capabilities, validate assets,
   create ABC / song jobs, observe, cancel, release, get result) that the host adapts; the host
   supplies storage, permission policy, resource admission and model-source adapters. Then an Expo/React Native module wrapping `yue2-runtime`, with a small
