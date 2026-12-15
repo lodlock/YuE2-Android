@@ -206,7 +206,9 @@ class MainActivity : Activity() {
                         put("fastrpc_available", r.fastRpcAvailable)
                         put("hexagon_arch", r.hexagonArch)
                         put("unsigned_pd", r.unsignedPd)
-                        put("hmx", r.hmx)
+                        put("hmx_reported", r.hmxReported)
+                        put("hvx_contexts", r.hvxContexts)
+                        put("vtcm_bytes", r.vtcmBytes)
                         put("error", r.error)
                     }
                 }

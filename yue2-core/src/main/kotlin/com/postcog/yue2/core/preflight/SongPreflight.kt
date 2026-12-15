@@ -87,6 +87,14 @@ public object SongPreflight {
 
         val lyricsReport = LyricsCheck.analyze(lyrics)
         lyricsReport.warnings.forEach { findings.add(Finding(Severity.WARNING, "lyrics", it)) }
+        if (lyricsReport.instrumentalSections.isNotEmpty()) {
+            findings.add(
+                Finding(
+                    Severity.INFO, "lyrics_instrumental",
+                    "Instrumental sections without words: ${lyricsReport.instrumentalSections.joinToString { "[$it]" }}",
+                ),
+            )
+        }
 
         if (score != null) {
             if (cot == Cot.MELODY && score.hasChords) {

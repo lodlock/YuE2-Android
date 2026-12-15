@@ -90,8 +90,10 @@ public object DeviceProbe {
             !npu.fastRpcAvailable -> out += "FastRPC (libcdsprpc.so) not available to apps: ${npu.error ?: "no detail"}"
             !npu.cdspPresent -> out += "FastRPC answers, but reports no compute DSP (cDSP)"
             else -> {
-                out += "Hexagon NPU: ${npu.hexagonArch ?: "version not reported"}, HMX ${if (npu.hmx) "yes" else "no"}, " +
-                    "unsigned PD ${if (npu.unsignedPd) "yes" else "no"}"
+                out += "Hexagon NPU: ${npu.hexagonArch ?: "version not reported"}, " +
+                    "HVX contexts ${npu.hvxContexts ?: "?"}, VTCM ${npu.vtcmBytes?.let { "${it / (1024 * 1024)} MB" } ?: "?"}, " +
+                    "unsigned PD ${if (npu.unsignedPd) "yes" else "no"}, " +
+                    "HMX ${if (npu.hmxReported) "reported" else "not reported by FastRPC (not proof of absence)"}"
                 if (known != null && npu.hexagonArch != null && known.hexagon != npu.hexagonArch) {
                     out += "Note: ${known.name} is listed as ${known.hexagon}, the phone reports ${npu.hexagonArch}"
                 }

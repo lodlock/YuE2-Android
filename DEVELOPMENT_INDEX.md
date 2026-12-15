@@ -28,5 +28,5 @@ clearance and integration acceptance are different things.
 
 | Milestone | Source tests | Native build | APK build | Installed on phone | Physical result |
 |---|---|---|---|---|---|
-| M1 foundation | pass (cloud, JDK 21) | pass (NDK 30) | pass, dev-signed | owner downloaded build 0+b75f588, not yet reported | pending owner's device check log |
+| M1 foundation | pass (cloud, JDK 21) | pass (NDK 30) | pass, dev-signed (CI run #2) | build 2 installed on OnePlus 15 | capability probe and preflight ran; NPU v81 + unsigned PD reported (no NPU execution yet) |
 | M2–M5 | not started | | | | |
