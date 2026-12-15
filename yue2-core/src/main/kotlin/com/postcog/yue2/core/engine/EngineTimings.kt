@@ -7,8 +7,28 @@ package com.postcog.yue2.core.engine
 public class EngineTimings {
     public data class NarChunk(val frames: Int, val steps: Int, val ms: Long)
 
+    /** One "[Placement]" line: where a stage's graph ran (backend name to compute nodes). */
+    public data class Placement(
+        val stage: String,
+        val nodes: Int,
+        val splits: Int,
+        val perBackend: Map<String, Int>,
+        val mulMat: Map<String, Int>,
+        val mulMatTotal: Int,
+        val cpuOps: String?,
+    ) {
+        /** Share of matrix multiplications on a non-CPU backend, 0..1. */
+        val acceleratedMulMatShare: Double
+            get() = if (mulMatTotal == 0) 0.0 else mulMat.filterKeys { it != "CPU" }.values.sum().toDouble() / mulMatTotal
+    }
+
     public var backend: String? = null; private set
     public var cpuThreads: Int? = null; private set
+    /** Device the engine chose ("HTP0" or "CPU"), and the fallback reason when auto mode fell back. */
+    public var device: String? = null; private set
+    public var fallback: String? = null; private set
+    /** Largest graph seen per stage (LM prefill rather than one-token decode, for example). */
+    public val placements: MutableMap<String, Placement> = linkedMapOf()
     public val loadMs: MutableMap<String, Long> = linkedMapOf()
     public val prefillTokens: MutableMap<String, Int> = linkedMapOf()
     public val prefillMs: MutableMap<String, Long> = linkedMapOf()
@@ -20,6 +40,9 @@ public class EngineTimings {
     public var totalSeconds: Double? = null; private set
 
     public fun add(line: String) {
+        PLACEMENT.find(line)?.let { m -> parsePlacement(m); return }
+        if (line.startsWith("[Engine] device HTP0")) { device = "HTP0"; return }
+        FALLBACK.find(line)?.let { m -> fallback = m.groupValues[1]; device = "CPU"; return }
         BACKEND.find(line)?.let { m -> backend = m.groupValues[1]; cpuThreads = m.groupValues[2].toInt(); return }
         STORE_LOAD.find(line)?.let { m -> loadMs.merge(m.groupValues[1], m.groupValues[2].toLong(), Long::plus); return }
         PREFILL.find(line)?.let { m ->
@@ -46,6 +69,12 @@ public class EngineTimings {
     public fun toMap(): Map<String, Any?> = linkedMapOf<String, Any?>(
         "backend" to backend,
         "cpu_threads" to cpuThreads,
+        "device" to device,
+        "fallback" to fallback,
+        "placement" to placements.mapValues { (_, p) ->
+            mapOf("nodes" to p.nodes, "splits" to p.splits, "per_backend" to p.perBackend, "mul_mat" to p.mulMat,
+                "mul_mat_total" to p.mulMatTotal, "cpu_ops" to p.cpuOps)
+        },
         "load_ms" to loadMs.toMap(),
         "prefill_tokens" to prefillTokens.toMap(),
         "prefill_ms" to prefillMs.toMap(),
@@ -63,6 +92,11 @@ public class EngineTimings {
     public fun summary(): String = buildList {
         fun s(ms: Long) = if (ms >= 60_000) "%d min %02d s".format(ms / 60_000, ms % 60_000 / 1000) else "%.1f s".format(ms / 1000.0)
         add("Backend ${backend ?: "?"}, ${cpuThreads ?: "?"} CPU threads")
+        fallback?.let { add("FALLBACK to CPU: $it") }
+        for ((stage, p) in placements) {
+            val where = p.perBackend.entries.joinToString(" ") { "${it.key} ${it.value}" }
+            add("$stage ran on: $where ops; matmuls off CPU %d%% of ${p.mulMatTotal}".format(Math.round(p.acceleratedMulMatShare * 100)))
+        }
         for ((phase, t) in prefillTokens) {
             val ms = prefillMs[phase] ?: 0
             add("$phase prompt: $t tokens read in ${s(ms)}" + if (ms > 0) " (%.1f tokens/s)".format(t * 1000.0 / ms) else "")
@@ -77,7 +111,25 @@ public class EngineTimings {
         if (totalSeconds != null) add("Total: ${s((totalSeconds!! * 1000).toLong())} for %.1f s of audio".format(audioSeconds ?: 0.0))
     }.joinToString("\n")
 
+    private fun parsePlacement(m: MatchResult) {
+        fun pairs(s: String): Map<String, Int> = s.trim().split(' ').filter { '=' in it }
+            .associate { it.substringBefore('=') to it.substringAfter('=').toInt() }
+        val p = Placement(
+            stage = m.groupValues[1],
+            nodes = m.groupValues[2].toInt(),
+            splits = m.groupValues[3].toInt(),
+            perBackend = pairs(m.groupValues[4]),
+            mulMat = pairs(m.groupValues[5]),
+            mulMatTotal = m.groupValues[6].toInt(),
+            cpuOps = m.groupValues[7].trim().ifEmpty { null },
+        )
+        val old = placements[p.stage]
+        if (old == null || p.nodes > old.nodes) placements[p.stage] = p
+    }
+
     private companion object {
+        val PLACEMENT = Regex("""^\[Placement] (\S+): (\d+) nodes, (\d+) splits;([^;]*); mul_mat([^/;]*)/(\d+)(?:; on CPU:(.*))?$""")
+        val FALLBACK = Regex("""^\[Engine] FALLBACK: NPU unavailable \((.*)\); """)
         fun round1(v: Double) = Math.round(v * 10) / 10.0
         val BACKEND = Regex("""^\[Load] LM backend: (\S+) \(CPU threads: (\d+)\)""")
         val STORE_LOAD = Regex("""^\[Store] Load (\S+): (\d+) ms""")

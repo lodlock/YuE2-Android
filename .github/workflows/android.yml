@@ -16,10 +16,11 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
     env:
       YUE2_BUILD_NUMBER: ${{ github.run_number }}
       YUE2_GIT_SHA: ${{ github.sha }}
+      HEXAGON_IMAGE_DIGEST: sha256:e39e5e9c0957550a92c0de756b7556d81196c7c7f7328ed80de252bfb4878adf
     steps:
       - uses: actions/checkout@v7
         with:
@@ -38,8 +39,40 @@ jobs:
           yes | "$SDKM" --licenses > /dev/null
           "$SDKM" "platforms;android-36" "build-tools;36.0.0" "ndk;30.0.16248370" "cmake;4.1.2" > /dev/null
 
+      # Hexagon SDK (NPU backend): taken from the Snapdragon toolchain image that llama.cpp's
+      # Snapdragon builds use, pinned by digest. Only /opt/hexagon/6.7.0.0 is kept, and it is
+      # cached so later runs skip the 10 GB image. Distribution clearance of the DSP library built
+      # with it is still pending: see docs/ROADMAP.md.
+      - name: Hexagon SDK cache
+        id: hexsdk
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/hexagon/6.7.0.0
+          key: hexagon-sdk-6.7.0.0-${{ env.HEXAGON_IMAGE_DIGEST }}
+
+      - name: Hexagon SDK from toolchain image
+        if: steps.hexsdk.outputs.cache-hit != 'true'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/node_modules /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL || true
+          df -h "$RUNNER_TEMP" | tail -1
+          img="ghcr.io/snapdragon-toolchain/arm64-android@${HEXAGON_IMAGE_DIGEST}"
+          docker pull -q "$img"
+          id=$(docker create "$img")
+          mkdir -p "$RUNNER_TEMP/hexagon"
+          docker cp "$id:/opt/hexagon/6.7.0.0" "$RUNNER_TEMP/hexagon/"
+          docker rm "$id" > /dev/null
+          docker rmi "$img" > /dev/null
+          du -sh "$RUNNER_TEMP/hexagon/6.7.0.0"
+
       - name: Unit tests and APK
-        run: ./gradlew test :app:assembleDebug --console=plain
+        run: |
+          export HEXAGON_SDK_ROOT="$RUNNER_TEMP/hexagon/6.7.0.0"
+          ./gradlew test :app:assembleDebug --console=plain
+
+      - name: Check NPU libraries are packaged
+        run: |
+          unzip -l app/build/outputs/apk/debug/app-debug.apk | grep -E "lib/arm64-v8a/lib(yue2engine|ggml-htp-v(73|75|79|81))\.so"
+          test "$(unzip -l app/build/outputs/apk/debug/app-debug.apk | grep -cE 'libggml-htp-v(73|75|79|81)\.so')" = 4
 
       - name: Name the APK
         id: apk

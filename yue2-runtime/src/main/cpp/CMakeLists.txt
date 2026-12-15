@@ -32,6 +32,21 @@ set(GGML_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 # Snapdragon 8 Elite Gen 5 (Oryon) and other recent arm64 cores: dot product, fp16 and int8
 # matrix multiply. A phone without i8mm would fault here; the device check reports the SoC.
 set(GGML_CPU_ARM_ARCH "armv8.2-a+dotprod+fp16+i8mm" CACHE STRING "" FORCE)
+# Hexagon NPU backend (milestone 4), built only when the Hexagon SDK is given
+# (-DYUE2_HEXAGON_SDK=<sdk root>, from the Snapdragon toolchain image). It also builds the DSP-side
+# libggml-htp-v*.so, which the app ships and FastRPC loads onto the cDSP.
+if(YUE2_HEXAGON_SDK)
+    set(GGML_HEXAGON ON CACHE BOOL "" FORCE)
+    set(HEXAGON_SDK_ROOT "${YUE2_HEXAGON_SDK}" CACHE PATH "" FORCE)
+    set(PREBUILT_LIB_DIR "android_aarch64" CACHE STRING "" FORCE)
+    file(READ "${YUE2_HEXAGON_SDK}/hexagon_sdk.json" YUE2_HEX_JSON)
+    string(JSON YUE2_HEX_TOOLS GET "${YUE2_HEX_JSON}" "root" "tools" "info" 0 "path")
+    set(HEXAGON_TOOLS_ROOT "${YUE2_HEXAGON_SDK}/${YUE2_HEX_TOOLS}" CACHE PATH "" FORCE)
+    message(STATUS "YuE2: Hexagon NPU backend ON (SDK ${YUE2_HEXAGON_SDK})")
+else()
+    set(GGML_HEXAGON OFF CACHE BOOL "" FORCE)
+    message(STATUS "YuE2: Hexagon NPU backend OFF (no YUE2_HEXAGON_SDK)")
+endif()
 add_subdirectory("${YUE2_DIR}/ggml" ggml)
 
 add_library(yue2_yyjson STATIC "${YUE2_DIR}/vendor/yyjson/yyjson.c")
@@ -50,12 +65,21 @@ file(GLOB YUE2_SRC_FILES "${YUE2_DIR}/src/*")
 file(COPY ${YUE2_SRC_FILES} DESTINATION "${YUE2_SRC}")
 file(READ "${YUE2_DIR}/src/backend.h" YUE2_BACKEND_H)
 set(YUE2_THREADS_OLD "static int backend_cpu_n_threads(void) {\n    int n = (int) std::thread::hardware_concurrency() / 2;")
-set(YUE2_THREADS_NEW "inline int yue2_cpu_threads_override = 0;  // YuE2-Android patch\nstatic int backend_cpu_n_threads(void) {\n    if (yue2_cpu_threads_override > 0) return yue2_cpu_threads_override;\n    int n = (int) std::thread::hardware_concurrency() / 2;")
+set(YUE2_THREADS_NEW "inline int yue2_cpu_threads_override = 0;  // YuE2-Android patch\ninline const char * yue2_current_label = nullptr;  // YuE2-Android patch\nstatic int backend_cpu_n_threads(void) {\n    if (yue2_cpu_threads_override > 0) return yue2_cpu_threads_override;\n    int n = (int) std::thread::hardware_concurrency() / 2;")
 string(FIND "${YUE2_BACKEND_H}" "${YUE2_THREADS_OLD}" YUE2_THREADS_AT)
 if(YUE2_THREADS_AT EQUAL -1)
     message(FATAL_ERROR "yue2.cpp backend.h changed: update the thread-count patch in this file")
 endif()
 string(REPLACE "${YUE2_THREADS_OLD}" "${YUE2_THREADS_NEW}" YUE2_BACKEND_H "${YUE2_BACKEND_H}")
+# Remember which stage (LM, NAR, VAE...) is initialising, for the placement report.
+set(YUE2_INIT_OLD "static BackendPair backend_init(const char * label) {\n")
+string(FIND "${YUE2_BACKEND_H}" "${YUE2_INIT_OLD}" YUE2_INIT_AT)
+if(YUE2_INIT_AT EQUAL -1)
+    message(FATAL_ERROR "yue2.cpp backend.h changed: update the backend_init patch in this file")
+endif()
+string(REPLACE "${YUE2_INIT_OLD}" "${YUE2_INIT_OLD}    yue2_current_label = label;  // YuE2-Android patch\n" YUE2_BACKEND_H "${YUE2_BACKEND_H}")
+# Placement report (our own file, MIT): wraps ggml_backend_sched_alloc_graph for the modules.
+string(APPEND YUE2_BACKEND_H "\n#include \"yue2_placement.h\"  // YuE2-Android patch\n")
 file(WRITE "${YUE2_SRC}/backend.h" "${YUE2_BACKEND_H}")
 
 add_library(yue2engine SHARED
@@ -63,7 +87,22 @@ add_library(yue2engine SHARED
     "${YUE2_SRC}/request.cpp"
     "${YUE2_SRC}/model-store.cpp"
 )
-target_include_directories(yue2engine PRIVATE "${YUE2_SRC}" "${YUE2_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")
+target_include_directories(yue2engine PRIVATE "${YUE2_SRC}" "${YUE2_DIR}" "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
 target_include_directories(yue2engine SYSTEM PRIVATE "${YUE2_DIR}/ggml/include")
 target_compile_options(yue2engine PRIVATE -O3 -Wno-unused-function -Wno-unused-parameter)
 target_link_libraries(yue2engine PRIVATE ggml ggml-base ggml-cpu yue2_yyjson log android)
+
+if(YUE2_HEXAGON_SDK)
+    # The DSP-side libraries (one per Hexagon version: SM8550 v73, SM8650 v75, SM8750 v79,
+    # SM8850 v81) are external projects; build them with the engine and place them next to it so
+    # the APK carries them. FastRPC loads the matching one onto the cDSP at run time.
+    set(YUE2_HTP_VERSIONS v73 v75 v79 v81)
+    foreach(V ${YUE2_HTP_VERSIONS})
+        add_dependencies(yue2engine htp-${V})
+        add_custom_command(TARGET yue2engine POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${CMAKE_CURRENT_BINARY_DIR}/ggml/src/ggml-hexagon/libggml-htp-${V}.so"
+                "$<TARGET_FILE_DIR:yue2engine>/libggml-htp-${V}.so")
+    endforeach()
+    target_compile_definitions(yue2engine PRIVATE YUE2_HEXAGON=1)
+endif()

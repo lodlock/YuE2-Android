@@ -150,13 +150,66 @@ static std::string failure(const std::string & stage, const std::string & error)
     return "{\"ok\":false,\"stage\":\"" + json_escape(stage) + "\",\"error\":\"" + json_escape(error) + "\"}";
 }
 
+// Picks the compute device for every stage before any model loads. mode is "cpu", "npu" (strict:
+// fail when the Hexagon NPU cannot start) or "auto" (NPU when it starts, else CPU with a loud
+// FALLBACK line). The NPU is probed with a trial session first, because yue2.cpp's backend_init
+// exits the process when the chosen device fails. Returns an error for strict mode, else "".
+static std::string select_device(const std::string & mode, std::string * chosen) {
+    backend_load();
+    std::string list;
+    for (size_t i = 0; i < ggml_backend_dev_count(); i++) {
+        list += std::string(list.empty() ? "" : ", ") + ggml_backend_dev_name(ggml_backend_dev_get(i));
+    }
+    fprintf(stderr, "[Engine] device mode %s; devices: %s\n", mode.c_str(), list.empty() ? "none" : list.c_str());
+    if (mode == "cpu") {
+        backend_set_device("CPU");
+        *chosen = "CPU";
+        return "";
+    }
+    std::string        why;
+    ggml_backend_dev_t htp = ggml_backend_dev_by_name("HTP0");
+    if (!htp) {
+#ifdef YUE2_HEXAGON
+        why = "Hexagon NPU not available (FastRPC driver missing or DSP refused; see ggml-hex lines)";
+#else
+        why = "this build has no Hexagon NPU backend";
+#endif
+    } else {
+        try {
+            ggml_backend_t b = ggml_backend_dev_init(htp, nullptr);
+            if (b) {
+                ggml_backend_free(b);
+            } else {
+                why = "Hexagon NPU session returned no backend";
+            }
+        } catch (const std::exception & e) {
+            why = std::string("Hexagon NPU session failed: ") + e.what();
+        }
+    }
+    if (why.empty()) {
+        backend_set_device("HTP0");
+        *chosen = "HTP0";
+        fprintf(stderr, "[Engine] device HTP0 (Hexagon NPU) session opened\n");
+        return "";
+    }
+    if (mode == "npu") {
+        fprintf(stderr, "[Engine] NPU required but unavailable: %s\n", why.c_str());
+        return why;
+    }
+    fprintf(stderr, "[Engine] FALLBACK: NPU unavailable (%s); every stage runs on CPU\n", why.c_str());
+    backend_set_device("CPU");
+    *chosen = "CPU";
+    return "";
+}
+
 // Runs one request. out_base is a path without extension: the audio goes to out_base.mp3/.wav,
 // the score to out_base.abc and the replay request to out_base.json.
 static std::string generate(const std::string & request_json,
                             const std::string & model_path,
                             const std::string & vae_path,
                             const std::string & out_base,
-                            int                 max_seq) {
+                            int                 max_seq,
+                            const std::string & device_mode) {
     Yue2Request r;
     request_init(&r);
     if (!request_parse_json(&r, request_json.c_str())) return failure("request", "request JSON rejected by yue2.cpp");
@@ -167,6 +220,10 @@ static std::string generate(const std::string & request_json,
     bool      is_mp3  = true;
     WavFormat wav_fmt = WAV_S16;
     if (!audio_parse_format(r.output_format.c_str(), is_mp3, wav_fmt)) return failure("request", "unknown output format");
+
+    std::string device;
+    std::string device_error = select_device(device_mode, &device);
+    if (!device_error.empty()) return failure("device", device_error);
 
     fprintf(stderr, "[Engine] yue2.cpp %s, max_seq %d, cot %s, duration %.1f s, steps %d, seeds %lld/%lld\n", YUE2_VERSION,
             max_seq, r.cot.c_str(), r.duration, r.steps, (long long) r.lm_seed, (long long) r.seed);
@@ -205,8 +262,8 @@ static std::string generate(const std::string & request_json,
 
     char nums[256];
     snprintf(nums, sizeof(nums),
-             "\"seconds\":%.3f,\"frames\":%d,\"truncated\":%s,\"lm_seed\":%lld,\"seed\":%lld,\"score_generated\":%s",
-             (double) song.T_audio / YUE2_SAMPLE_RATE, song.T_lat, song.truncated ? "true" : "false",
+             "\"device\":\"%s\",\"seconds\":%.3f,\"frames\":%d,\"truncated\":%s,\"lm_seed\":%lld,\"seed\":%lld,\"score_generated\":%s",
+             device.c_str(), (double) song.T_audio / YUE2_SAMPLE_RATE, song.T_lat, song.truncated ? "true" : "false",
              (long long) replay.lm_seed, (long long) replay.seed,
              r.cot != "off" && r.abc.empty() && !song.score.empty() ? "true" : "false");
     return "{\"ok\":true," + std::string(nums) + ",\"audio\":\"" + json_escape(audio_path) + "\",\"score\":\"" +
@@ -220,7 +277,7 @@ extern "C" JNIEXPORT jstring JNICALL
 Java_com_postcog_yue2_runtime_engine_NativeEngine_nativeGenerate(JNIEnv * env, jclass, jstring request_json,
                                                                   jstring model_path, jstring vae_path,
                                                                   jstring out_base, jint max_seq, jint cpu_threads,
-                                                                  jobject listener) {
+                                                                  jstring device_mode, jobject listener) {
     if (g_busy.exchange(true)) return env->NewStringUTF(failure("busy", "a generation is already running").c_str());
     g_cancel = false;
     yue2_cpu_threads_override = cpu_threads > 0 ? (int) cpu_threads : 0;  // see CMakeLists.txt
@@ -235,7 +292,7 @@ Java_com_postcog_yue2_runtime_engine_NativeEngine_nativeGenerate(JNIEnv * env, j
     std::string result;
     try {
         result = generate(jstr(env, request_json), jstr(env, model_path), jstr(env, vae_path), jstr(env, out_base),
-                          (int) max_seq);
+                          (int) max_seq, jstr(env, device_mode));
     } catch (const std::bad_alloc &) {
         result = failure("memory", "out of memory (std::bad_alloc)");
     } catch (const std::exception & e) {

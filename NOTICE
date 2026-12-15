@@ -17,12 +17,22 @@ constants of https://github.com/quic/fastrpc (BSD-3-Clause); no FastRPC code is 
 
 The music engine (yue2-runtime/src/main/cpp, libyue2engine.so) is built from the pinned git
 submodule third_party/yue2.cpp (https://github.com/ServeurpersoCom/yue2.cpp, commit 1c5453a),
-compiled unmodified. Its components and licences, each with its licence text in that tree:
+compiled with small build-time patches applied to a copy of src/backend.h (CPU thread count,
+per-stage placement report; see yue2-runtime/src/main/cpp/CMakeLists.txt and yue2_placement.h).
+Its components and licences, each with its licence text in that tree:
 - yue2.cpp, including its mp3 encoder (mp3/): MIT, Copyright (c) 2023-2026 The yue2.cpp authors
 - ggml (third_party/yue2.cpp/ggml): MIT, Copyright (c) 2023-2026 The ggml authors
 - yyjson (vendor/yyjson): MIT, Copyright (c) 2020 YaoYuan
 - minimp3 (vendor/minimp3): CC0 1.0 public domain dedication, https://github.com/lieff/minimp3
 cpp-httplib (vendor/, MIT) is in the submodule but not compiled into the app.
+
+NPU backend: ggml-hexagon (third_party/yue2.cpp/ggml/src/ggml-hexagon, MIT, The ggml authors) is
+compiled into libyue2engine.so, and its DSP half into libggml-htp-v73/v75/v79/v81.so, using the
+Qualcomm Hexagon SDK 6.7.0.1 (Hexagon Tools 21.0.04) from the public Snapdragon toolchain image
+ghcr.io/snapdragon-toolchain/arm64-android (v0.8, pinned by digest in the CI workflow). The DSP
+libraries link SDK runtime components; the SDK's NOTICE says its use is "subject to the terms of
+your license from Qualcomm". Distribution clearance for these DSP libraries is PENDING (see
+docs/ROADMAP.md). No Hexagon SDK files are stored in this repository.
 
 MODEL WEIGHTS ARE NOT PART OF THIS REPOSITORY. The YuE2 model weights (m-a-p) are licensed
 CC BY-NC 4.0: music generated with them is for non-commercial use.

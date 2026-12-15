@@ -17,6 +17,11 @@ android {
                 // ggml at -O0 (the debug default) would be many times slower: always optimize the
                 // native code, including in debug APKs.
                 arguments += listOf("-DCMAKE_BUILD_TYPE=Release")
+                // Hexagon NPU backend: on when the Hexagon SDK is available (CI extracts it
+                // from the Snapdragon toolchain image). Without it the engine is CPU-only.
+                (providers.environmentVariable("HEXAGON_SDK_ROOT").orNull
+                    ?: providers.gradleProperty("yue2.hexagonSdk").orNull)
+                    ?.let { arguments += "-DYUE2_HEXAGON_SDK=$it" }
             }
         }
         ndk {
