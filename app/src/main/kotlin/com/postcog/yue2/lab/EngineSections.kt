@@ -97,7 +97,7 @@ class EngineSections(
         }
         threadsSpinner = Spinner(a).apply {
             adapter = ArrayAdapter(a, android.R.layout.simple_spinner_dropdown_item, THREADS.map { if (it == 0) "auto (half)" else "$it" })
-            setSelection(THREADS.indexOf(prefs.getInt("threads", 6)).coerceAtLeast(0))
+            setSelection(THREADS.indexOf(prefs.getInt("threads", 8)).coerceAtLeast(0))
         }
         col.addView(LinearLayout(a).apply {
             orientation = LinearLayout.HORIZONTAL

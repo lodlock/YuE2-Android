@@ -52,6 +52,29 @@
 
 Not measured in that run: memory use, thermal state, core clocks. Build 8 samples these every 30 s.
 
+Owner's listening check (15 Dec 2026): the 30 s from their own lyrics and ABC followed **the proper
+melody and chords**. This is the owner's own judgement, not a measurement; nobody else has
+listened to the audio.
+
+### Physical evidence: CPU thread comparison (build 8, session 20261215-011459-15b6)
+
+Quick speed test: built-in sample, `cot=full` with ABC, 5 s, 8 steps, Q5_K_M, charging, screen on,
+thermal status "none" throughout, battery 32.9 to 34.1 °C.
+
+| Threads | Total | Prompt (268 tokens) | Token decode | NAR per step | VAE | Busy cores | Peak RSS |
+|---|---|---|---|---|---|---|---|
+| 4 (upstream default) | 112.7 s | 9.8 s (27.3/s) | 63 ms | 10.4 s | 7.6 s | 3.6 to 4.0 | 2,878 MB |
+| 6 | 75.2 s | 7.0 s (38.5/s) | 50 ms | 6.6 s | 4.7 s | 5.2 to 6.0 | 2,882 MB |
+| 8 | **67.1 s** | 5.6 s (47.8/s) | 61 ms | **5.6 s** | 4.3 s | 6.5 to 7.6 | 3,242 MB |
+
+- 8 threads is fastest overall (1.68x faster than upstream's 4), because the NAR dominates.
+  Token decode alone is best at 6 threads. The app default is now 8.
+- Sampled clocks: the 6-core cluster ran at 2,227 to 2,361 MHz (max 3,628) and the 2-core
+  cluster at 883 to 1,632 MHz (max 4,608), with thermal status "none". Under sustained all-core
+  load the phone keeps clocks well below the peak. This is a power policy, not overheating.
+- Estimate for the owner's 30 s run at 8 threads: about 40 min instead of 66. CPU alone will not
+  get close to real time. That makes M4 (NPU/GPU) necessary.
+
 
 ## Milestone 1 record
 
@@ -126,12 +149,17 @@ yue2.cpp, llama.cpp docs) and the fixture generator script. Nothing was written 
 
 ## Blocked / needs the owner
 
-1. Build 8: run the quick speed test at 4, 6 and 8 threads and send the log.
+1. Decide whether a public APK may include the Hexagon-built DSP library (see Next action 2).
 
 ## Next action
 
-1. On build 8, run the quick speed test at 4, 6 and 8 threads. Compare the `engine.timing` and
-   `engine.sample` events (busy cores, clocks, thermal state).
-2. Pick a thread default from that run. Then M4: the NAR stage first, because it is 89% of the time.
+1. M4: the bundled ggml (yue2.cpp's fork, 9b044a1) contains `ggml-hexagon` (HMX f16/w8a8 matmul,
+   flash attention, Q5_K dequantisation to fp16) and `ggml-opencl` (Adreno). Build them with
+   `ghcr.io/snapdragon-toolchain/arm64-android:v0.8` (NDK, Hexagon SDK 6.7, OpenCL SDK) in CI,
+   then load `libggml-htp-v81.so` from the APK's native library directory (unsigned PD; the phone
+   reports UNSIGNED_PD=1).
+2. Distribution clearance for the Hexagon-built DSP library is a separate row and is still pending.
+   Precedent: Qualcomm's GenieX (BSD-3) builds the same preset and ships `libggml-htp-v*.so` in
+   its releases.
 3. M4: build ggml's Hexagon backend with the Snapdragon toolchain image in CI and measure it per
    stage. Never label a run "NPU" unless that stage actually ran on the NPU.
