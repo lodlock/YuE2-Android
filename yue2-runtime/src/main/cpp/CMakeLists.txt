@@ -93,6 +93,7 @@ file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/version.h" "#pragma once\n#define YUE2_V
 # performance cores. The engine sets yue2_cpu_threads_override per job (0 keeps upstream's choice).
 set(YUE2_SRC "${CMAKE_CURRENT_BINARY_DIR}/yue2src")
 file(GLOB YUE2_SRC_FILES "${YUE2_DIR}/src/*")
+file(REMOVE_RECURSE "${YUE2_SRC}")  # a clean copy each configure, so the patches below apply once
 file(COPY ${YUE2_SRC_FILES} DESTINATION "${YUE2_SRC}")
 file(READ "${YUE2_DIR}/src/backend.h" YUE2_BACKEND_H)
 set(YUE2_THREADS_OLD "static int backend_cpu_n_threads(void) {\n    int n = (int) std::thread::hardware_concurrency() / 2;")
@@ -110,8 +111,24 @@ if(YUE2_INIT_AT EQUAL -1)
 endif()
 string(REPLACE "${YUE2_INIT_OLD}" "${YUE2_INIT_OLD}    yue2_current_label = label;  // YuE2-Android patch\n" YUE2_BACKEND_H "${YUE2_BACKEND_H}")
 # Placement report (our own file, MIT): wraps ggml_backend_sched_alloc_graph for the modules.
+string(APPEND YUE2_BACKEND_H "\n#include \"yue2_hooks.h\"  // YuE2-Android patch\n")
 string(APPEND YUE2_BACKEND_H "\n#include \"yue2_placement.h\"  // YuE2-Android patch\n")
 file(WRITE "${YUE2_SRC}/backend.h" "${YUE2_BACKEND_H}")
+# Source patches (ours, MIT, in third_party/patches), applied in order to the copy; paths are
+# relative to the yue2.cpp root (a/src/...). One that no longer applies stops the build.
+set(YUE2_SRC_PATCHES
+    "${YUE2_DIR}/../patches/yue2-lm-head-window.patch"
+    "${YUE2_DIR}/../patches/yue2-vae-row-split.patch")
+find_program(YUE2_PATCH_EXE patch REQUIRED)
+foreach(P ${YUE2_SRC_PATCHES})
+    execute_process(COMMAND "${YUE2_PATCH_EXE}" -p2 --forward --batch -i "${P}"
+                    WORKING_DIRECTORY "${YUE2_SRC}" RESULT_VARIABLE R OUTPUT_VARIABLE O ERROR_VARIABLE E)
+    if(NOT R EQUAL 0)
+        message(FATAL_ERROR "YuE2: yue2.cpp patch ${P} does not apply: ${O}${E}")
+    endif()
+    message(STATUS "YuE2: applied ${P}")
+endforeach()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${YUE2_SRC_PATCHES} ${YUE2_GGML_PATCHES})
 
 add_library(yue2engine SHARED
     yue2_engine_jni.cpp

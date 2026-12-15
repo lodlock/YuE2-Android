@@ -107,4 +107,10 @@ public object EngineRequest {
      * cot=off and 1.0 otherwise (prompt.h, yue2_default_guidance).
      */
     public fun kvSets(request: SongRequest): Int = if (request.guidance != 1.0) 2 else 1
+
+    /**
+     * Whether the model writes its own score first (cot full or melody with no ABC supplied). Only
+     * then does the engine load the full LM head; otherwise it loads the music-token rows alone.
+     */
+    public fun plansScore(request: SongRequest): Boolean = request.cot != Cot.OFF && request.abc == null
 }

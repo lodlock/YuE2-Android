@@ -111,7 +111,7 @@ inline void yue2_placement_record(ggml_backend_sched_t sched, struct ggml_cgraph
         }
     }
     fprintf(stderr, "%s\n", line.c_str());
-    for (auto & d : cpu_mul_mats) {
+    for (auto & d : per_backend.size() > 1 ? cpu_mul_mats : std::vector<std::string>()) {
         fprintf(stderr, "[Placement] %s: CPU mul_mat %s\n", stage.c_str(), d.c_str());
     }
 }
