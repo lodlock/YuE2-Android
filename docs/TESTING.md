@@ -43,7 +43,11 @@ The engine runs on the CPU for now. It is slow, and the first run is to see that
    time are shown. When it is done, tap *Play / stop*.
 3. If that works, try your own song, but with a short duration first (for example 30–60 s;
    it is cut there). *Use score length* sets the duration to the whole song.
-4. A failure or crash is logged. Copy the log either way, because the timings of each stage are
+4. **Speed test** (build 8+): choose *CPU threads* 4, tap *Quick speed test*, wait for it to finish,
+   then do the same with 6 and with 8. Each takes a few minutes and uses the built-in sample, not
+   your song. Then copy the log. It shows how long each stage took and whether the phone slowed
+   down from heat.
+5. A failure or crash is logged. Copy the log either way, because the timings of each stage are
    what we need for the NPU work.
 
 ## Send the results

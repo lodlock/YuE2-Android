@@ -219,9 +219,11 @@ static std::string generate(const std::string & request_json,
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_postcog_yue2_runtime_engine_NativeEngine_nativeGenerate(JNIEnv * env, jclass, jstring request_json,
                                                                   jstring model_path, jstring vae_path,
-                                                                  jstring out_base, jint max_seq, jobject listener) {
+                                                                  jstring out_base, jint max_seq, jint cpu_threads,
+                                                                  jobject listener) {
     if (g_busy.exchange(true)) return env->NewStringUTF(failure("busy", "a generation is already running").c_str());
     g_cancel = false;
+    yue2_cpu_threads_override = cpu_threads > 0 ? (int) cpu_threads : 0;  // see CMakeLists.txt
 
     jclass    cls     = env->GetObjectClass(listener);
     jmethodID on_line = env->GetMethodID(cls, "onLine", "([B)V");

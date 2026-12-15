@@ -31,5 +31,5 @@ clearance and integration acceptance are different things.
 |---|---|---|---|---|---|
 | M1 foundation | pass (cloud, JDK 21) | pass (NDK 30) | pass, dev-signed (CI run #2) | build 2 installed on OnePlus 15 | capability probe and preflight ran; NPU v81 + unsigned PD reported (no NPU execution yet) |
 | M2 ABC import | not started | | | | |
-| M3 engine on CPU | pass (57 tests) | pass (yue2.cpp CPU, NDK 30) | pass (local; CI pending for the app commit) | not yet | not yet |
+| M3 engine on CPU | pass (61 tests) | pass (yue2.cpp CPU, NDK 30, thread patch) | pass (CI) | build 7 installed | 30 s generated and played (66 min, CPU 4 threads) |
 | M4–M5 | not started | | | | |

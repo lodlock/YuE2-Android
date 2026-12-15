@@ -23,6 +23,7 @@ internal object NativeEngine {
         vaePath: String,
         outBase: String,
         maxSeq: Int,
+        cpuThreads: Int,
         listener: LineListener,
     ): String
 

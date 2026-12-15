@@ -55,6 +55,7 @@ public class Yue2EngineService : Service() {
                     data.getString(EngineProtocol.KEY_VAE)!!,
                     data.getString(EngineProtocol.KEY_OUT_BASE)!!,
                     data.getInt(EngineProtocol.KEY_MAX_SEQ),
+                    data.getInt(EngineProtocol.KEY_THREADS),
                 ) { line -> send(reply, EngineProtocol.MSG_LINE, EngineProtocol.KEY_LINE, String(line, Charsets.UTF_8)) }
             } catch (t: Throwable) {
                 """{"ok":false,"stage":"service","error":${quote("${t.javaClass.simpleName}: ${t.message}")}}"""
@@ -108,6 +109,7 @@ internal object EngineProtocol {
     const val KEY_VAE = "vae"
     const val KEY_OUT_BASE = "out_base"
     const val KEY_MAX_SEQ = "max_seq"
+    const val KEY_THREADS = "cpu_threads"
     const val KEY_LINE = "line"
     const val KEY_RESULT = "result"
 }

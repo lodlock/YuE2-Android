@@ -42,12 +42,28 @@ target_compile_options(yue2_yyjson PRIVATE -w)
 set(YUE2_VERSION_STRING "1c5453a (pinned submodule)")
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/version.h" "#pragma once\n#define YUE2_VERSION \"${YUE2_VERSION_STRING}\"\n")
 
+# One build-time change to upstream, made on a copy so the submodule stays pristine: the CPU thread
+# count. Upstream uses half the cores (made for desktops with SMT); the SM8850's 8 cores are all
+# performance cores. The engine sets yue2_cpu_threads_override per job (0 keeps upstream's choice).
+set(YUE2_SRC "${CMAKE_CURRENT_BINARY_DIR}/yue2src")
+file(GLOB YUE2_SRC_FILES "${YUE2_DIR}/src/*")
+file(COPY ${YUE2_SRC_FILES} DESTINATION "${YUE2_SRC}")
+file(READ "${YUE2_DIR}/src/backend.h" YUE2_BACKEND_H)
+set(YUE2_THREADS_OLD "static int backend_cpu_n_threads(void) {\n    int n = (int) std::thread::hardware_concurrency() / 2;")
+set(YUE2_THREADS_NEW "inline int yue2_cpu_threads_override = 0;  // YuE2-Android patch\nstatic int backend_cpu_n_threads(void) {\n    if (yue2_cpu_threads_override > 0) return yue2_cpu_threads_override;\n    int n = (int) std::thread::hardware_concurrency() / 2;")
+string(FIND "${YUE2_BACKEND_H}" "${YUE2_THREADS_OLD}" YUE2_THREADS_AT)
+if(YUE2_THREADS_AT EQUAL -1)
+    message(FATAL_ERROR "yue2.cpp backend.h changed: update the thread-count patch in this file")
+endif()
+string(REPLACE "${YUE2_THREADS_OLD}" "${YUE2_THREADS_NEW}" YUE2_BACKEND_H "${YUE2_BACKEND_H}")
+file(WRITE "${YUE2_SRC}/backend.h" "${YUE2_BACKEND_H}")
+
 add_library(yue2engine SHARED
     yue2_engine_jni.cpp
-    "${YUE2_DIR}/src/request.cpp"
-    "${YUE2_DIR}/src/model-store.cpp"
+    "${YUE2_SRC}/request.cpp"
+    "${YUE2_SRC}/model-store.cpp"
 )
-target_include_directories(yue2engine PRIVATE "${YUE2_DIR}/src" "${YUE2_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")
+target_include_directories(yue2engine PRIVATE "${YUE2_SRC}" "${YUE2_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")
 target_include_directories(yue2engine SYSTEM PRIVATE "${YUE2_DIR}/ggml/include")
 target_compile_options(yue2engine PRIVATE -O3 -Wno-unused-function -Wno-unused-parameter)
 target_link_libraries(yue2engine PRIVATE ggml ggml-base ggml-cpu yue2_yyjson log android)

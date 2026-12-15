@@ -48,6 +48,7 @@ class EngineSections(
     private lateinit var durationIn: EditText
     private lateinit var stepsIn: EditText
     private lateinit var formatSpinner: Spinner
+    private lateinit var threadsSpinner: Spinner
     private lateinit var estimateOut: TextView
     private lateinit var progress: ProgressBar
     private lateinit var genOut: TextView
@@ -88,13 +89,21 @@ class EngineSections(
             adapter = ArrayAdapter(a, android.R.layout.simple_spinner_dropdown_item, ModelManifest.BACKBONES.map { it.fileName })
             setSelection(ModelManifest.BACKBONES.indexOfFirst { it.id == prefs.getString("backbone", null) }.coerceAtLeast(0))
         }
-        col.addView(backboneSpinner)
         durationIn = a.input("Seconds", 1).apply { inputType = InputType.TYPE_CLASS_NUMBER; setText(prefs.getString("duration", "30")) }
         stepsIn = a.input("Steps", 1).apply { inputType = InputType.TYPE_CLASS_NUMBER; setText(prefs.getString("steps", "32")) }
         formatSpinner = Spinner(a).apply {
             adapter = ArrayAdapter(a, android.R.layout.simple_spinner_dropdown_item, FORMATS)
             setSelection(FORMATS.indexOf(prefs.getString("format", "mp3")).coerceAtLeast(0))
         }
+        threadsSpinner = Spinner(a).apply {
+            adapter = ArrayAdapter(a, android.R.layout.simple_spinner_dropdown_item, THREADS.map { if (it == 0) "auto (half)" else "$it" })
+            setSelection(THREADS.indexOf(prefs.getInt("threads", 6)).coerceAtLeast(0))
+        }
+        col.addView(LinearLayout(a).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(labelled("CPU threads", threadsSpinner), LinearLayout.LayoutParams(0, -2, 1f))
+            addView(labelled("Backbone", backboneSpinner), LinearLayout.LayoutParams(0, -2, 2f))
+        })
         col.addView(LinearLayout(a).apply {
             orientation = LinearLayout.HORIZONTAL
             addView(labelled("Duration (s)", durationIn), LinearLayout.LayoutParams(0, -2, 1f))
@@ -108,8 +117,11 @@ class EngineSections(
         estimateOut = a.note("").also { col.addView(it) }
         col.addView(a.row(
             a.button("Generate") { generate() },
+            a.button("Quick speed test") { speedTest() },
             a.button("Cancel") { jobs.cancelGeneration() },
         ))
+        col.addView(a.note("Quick speed test: the built-in sample, 5 s of audio, 8 steps, with the threads chosen above. " +
+            "A few minutes; compare thread counts with it before a long song."))
         progress = ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal).apply { max = 1000 }
         col.addView(progress)
         genOut = a.output().also { col.addView(it) }
@@ -129,6 +141,7 @@ class EngineSections(
             .putString("duration", durationIn.text.toString())
             .putString("steps", stepsIn.text.toString())
             .putString("format", FORMATS[formatSpinner.selectedItemPosition])
+            .putInt("threads", THREADS[threadsSpinner.selectedItemPosition])
             .apply()
     }
     fun onDestroy() { player?.release(); player = null }
@@ -170,7 +183,8 @@ class EngineSections(
             g.result?.ok == true -> g.result.let { r ->
                 "✅ Done in ${elapsed(g.startedAt)}: ${"%.1f".format(r.seconds)} s of audio" +
                     (if (r.truncated) " (cut at the duration you set)" else "") +
-                    (if (r.scoreGenerated) "\nThe model wrote its own score (Share score to see it)." else "")
+                    (if (r.scoreGenerated) "\nThe model wrote its own score (Share score to see it)." else "") +
+                    (if (r.timingSummary.isNotEmpty()) "\n\n" + r.timingSummary else "")
             }
             else -> "❌ Failed at ${g.result?.stage}: ${g.result?.error}"
         }
@@ -196,6 +210,7 @@ class EngineSections(
             durationSeconds = durationIn.text.toString().trim().toDouble(),
             steps = stepsIn.text.toString().trim().toInt(),
             outputFormat = FORMATS[formatSpinner.selectedItemPosition],
+            cpuThreads = THREADS[threadsSpinner.selectedItemPosition],
         )
     } catch (e: Exception) {
         genOut.text = "❌ Duration must be 1–600 seconds and steps 1–200."
@@ -243,6 +258,18 @@ class EngineSections(
         render()
     }
 
+    private fun speedTest() {
+        val threads = THREADS[threadsSpinner.selectedItemPosition]
+        val req = SongRequest(com.postcog.yue2.core.Samples.STYLE, com.postcog.yue2.core.Samples.LYRICS,
+            com.postcog.yue2.core.protocol.Cot.FULL, abc = com.postcog.yue2.core.Samples.ABC)
+        val opt = EngineOptions(durationSeconds = 5.0, steps = 8, outputFormat = "mp3", cpuThreads = threads)
+        diag.info("speed_test", "quick speed test", mapOf("cpu_threads" to threads, "backbone" to backbone().id))
+        val err = jobs.generate(req, opt, backbone(), ModelManifest.VAE_F32)
+        if (err != null) genOut.text = "❌ $err"
+        player?.release(); player = null
+        render()
+    }
+
     private fun playOrStop() {
         player?.let { it.release(); player = null; diag.info("playback", "stopped"); return }
         val f = jobs.generation?.result?.audio ?: return
@@ -282,5 +309,6 @@ class EngineSections(
 
     private companion object {
         val FORMATS = listOf("mp3", "wav16")
+        val THREADS = listOf(0, 4, 6, 8)
     }
 }

@@ -22,7 +22,6 @@ import android.view.WindowInsets
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
-import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Spinner
@@ -132,11 +131,8 @@ class MainActivity : Activity() {
         setOnClickListener { onClick() }
     }
 
-    internal fun row(vararg views: View) = HorizontalScrollView(this).apply {
-        addView(LinearLayout(this@MainActivity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            views.forEach { addView(it) }
-        })
+    internal fun row(vararg views: View) = FlowRow(this, dp(4)).apply {
+        views.forEach { addView(it) }
     }
 
     private fun buildUi(): View {
