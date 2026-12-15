@@ -212,7 +212,9 @@ class EngineSections(
             running -> "⏳ ${g.stage} · ${elapsed(g.startedAt)}" + (g.fraction?.let { " · ${(it * 100).toInt()}% of this stage" } ?: "")
             g.result?.ok == true -> g.result.let { r ->
                 "✅ Done in ${elapsed(g.startedAt)}: ${"%.1f".format(r.seconds)} s of audio on ${deviceName(r.device)}" +
-                    (if (r.truncated) " (cut at the duration you set)" else "") +
+                    (if (r.truncated) "\nThe length cap came before the model ended the song" +
+                        (if (r.fadedSeconds > 0) "; the last ${"%.0f".format(r.fadedSeconds)} s fade out." else ".") +
+                        " A longer duration lets it reach its own ending." else "\nThe model ended the song itself.") +
                     (if (r.scoreGenerated) "\nThe model wrote its own score (Share score to see it)." else "") +
                     (if (r.timingSummary.isNotEmpty()) "\n\n" + r.timingSummary else "")
             }
@@ -253,9 +255,9 @@ class EngineSections(
 
     private fun useScoreLength() {
         val score = preflight().score ?: run { genOut.text = "No valid ABC score to measure."; return }
-        val s = ceil(score.nominalSeconds.toDouble()).toInt() + 4
-        durationIn.setText(s.coerceIn(1, 600).toString())
-        diag.info("generate.duration", "duration set from score", mapOf("seconds" to s))
+        val s = SongPreflight.lengthCapForScore(score.nominalSeconds.toDouble())
+        durationIn.setText(s.toString())
+        diag.info("generate.duration", "duration set from score", mapOf("seconds" to s, "score_nominal_s" to score.nominalSeconds))
         estimate()
     }
 

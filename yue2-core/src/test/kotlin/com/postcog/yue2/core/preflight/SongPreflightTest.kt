@@ -2,6 +2,7 @@ package com.postcog.yue2.core.preflight
 
 import com.postcog.yue2.core.protocol.Cot
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -38,5 +39,19 @@ class SamplesTest {
         // The upstream tool accepts it too: see UpstreamParityTest's fixtures for the dialect.
         val stripped = com.postcog.yue2.core.abc.NativeAbc.stripChords(com.postcog.yue2.core.Samples.ABC)
         kotlin.test.assertFalse('"' in stripped.lines().drop(8).joinToString(""))
+    }
+
+    @Test fun lengthCapLeavesRoomForAnEnding() {
+        // the phone's 162.6 s score was capped at 167 s and cut mid-phrase
+        assertEquals(188, SongPreflight.lengthCapForScore(162.64462809917356))
+        assertEquals(30, SongPreflight.lengthCapForScore(10.0))
+        assertEquals(600, SongPreflight.lengthCapForScore(590.0))
+    }
+
+    @Test fun lyricsWithoutAnOutroGetAHint() {
+        fun codes(lyrics: String) = SongPreflight.check("pop", lyrics, Cot.OFF, 1, null).findings.map { it.code }
+        assertTrue("lyrics_ending" in codes("[Verse]\nla la la\n[Chorus]\nhey hey\n"))
+        assertFalse("lyrics_ending" in codes("[Verse]\nla la la\n[Outro]\n"))
+        assertFalse("lyrics_ending" in codes("[Verse]\nla la la\n[Final Chorus / Fade out]\nhey\n"))
     }
 }

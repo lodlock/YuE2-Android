@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "audio-io.h"
+#include "yue2_ending.h"
 #include "backend.h"
 #include "pipeline.h"
 #include "request.h"
@@ -263,6 +264,14 @@ static std::string generate(const std::string & request_json,
     }
 
     Yue2Song &  song       = songs[0];
+    double faded_s = 0.0;
+    if (song.truncated) {
+        faded_s = yue2_fade_tail(song.audio.data(), song.T_audio, YUE2_SAMPLE_RATE, 3.0);
+        fprintf(stderr, "[Ending] the length cap came before the model's end token: faded the last %.1f s of %.1f s\n",
+                faded_s, (double) song.T_audio / YUE2_SAMPLE_RATE);
+    } else {
+        fprintf(stderr, "[Ending] the model ended the song itself at %.1f s\n", (double) song.T_audio / YUE2_SAMPLE_RATE);
+    }
     std::string audio_path = out_base + (is_mp3 ? ".mp3" : ".wav");
     if (!audio_write(audio_path.c_str(), song.audio.data(), song.T_audio, YUE2_SAMPLE_RATE, is_mp3, wav_fmt,
                      r.mp3_bitrate, r.peak_clip)) {
@@ -276,10 +285,10 @@ static std::string generate(const std::string & request_json,
 
     char nums[256];
     snprintf(nums, sizeof(nums),
-             "\"device\":\"%s\",\"seconds\":%.3f,\"frames\":%d,\"truncated\":%s,\"lm_seed\":%lld,\"seed\":%lld,\"score_generated\":%s",
+             "\"device\":\"%s\",\"seconds\":%.3f,\"frames\":%d,\"truncated\":%s,\"lm_seed\":%lld,\"seed\":%lld,\"score_generated\":%s,\"faded_s\":%.2f",
              device.c_str(), (double) song.T_audio / YUE2_SAMPLE_RATE, song.T_lat, song.truncated ? "true" : "false",
              (long long) replay.lm_seed, (long long) replay.seed,
-             r.cot != "off" && r.abc.empty() && !song.score.empty() ? "true" : "false");
+             r.cot != "off" && r.abc.empty() && !song.score.empty() ? "true" : "false", faded_s);
     return "{\"ok\":true," + std::string(nums) + ",\"audio\":\"" + json_escape(audio_path) + "\",\"score\":\"" +
            json_escape(score.empty() ? "" : out_base + ".abc") + "\",\"replay\":\"" + json_escape(out_base + ".json") +
            "\"}";

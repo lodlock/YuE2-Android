@@ -77,6 +77,19 @@ Ideally not while charging, so heat readings compare fairly.
 5. Copy the log after each run. New lines: `engine.preflight`, `ggml-hex: ... power mode`, and
    `[Placement] LM: CPU mul_mat ...` (which matrix multiply still runs on the CPU, and why).
 
+## What to test (build 17 and later)
+
+1. **Quick speed test**, NPU only, Q5_K_M. The `[Placement] LM` line should no longer show a CPU
+   `mul_mat` (the music-token head is now its own tensor), and the VAE line should show fewer CPU
+   ops than build 16 (`ADDx14 MULx28`).
+2. Format has two new choices, **flac16** and **flac24** (lossless). Try one short run; Share
+   should offer it as audio/flac. The log has an `engine.flac` line with the sizes.
+3. Your song: tap **Use score length** again. It now leaves room for an ending (162.6 s →
+   188 s). Optional: add an `[Outro]` section to the lyrics (and outro bars to the ABC), since the
+   song check now mentions it. The log has an `[Ending]` line: either the model ended the song
+   itself, or the cap came first and the last seconds were faded out.
+4. Copy the log after each run.
+
 ## Send the results
 
 Tap **Copy log** and paste it into our chat. That's the easiest way. Or use **Share log file**

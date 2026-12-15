@@ -44,6 +44,8 @@ public data class EngineResult(
     val timingSummary: String = "",
     /** Set when a FLAC job's conversion failed; [audio] is then the WAV yue2.cpp wrote. */
     val flacError: String? = null,
+    /** Seconds faded out at the end because the length cap cut the song ([truncated]). */
+    val fadedSeconds: Double = 0.0,
 ) {
     public companion object {
         internal fun parse(json: String): EngineResult {
@@ -62,6 +64,7 @@ public data class EngineResult(
                 raw = json,
                 device = o.optString("device", "").ifEmpty { null },
                 flacError = o.optString("flac_error", "").ifEmpty { null },
+                fadedSeconds = o.optDouble("faded_s", 0.0),
             )
         }
 
@@ -206,6 +209,7 @@ public class Yue2EngineClient(private val context: Context, private val diag: Di
         listener?.onLine(line)
         when {
             line.startsWith("[Placement]") -> diag.info("engine.placement", line)
+            line.startsWith("[Ending]") -> diag.info("engine.ending", line)
             line.startsWith("[FLAC] FAILED") -> diag.warn("engine.flac", line)
             line.startsWith("[FLAC]") -> diag.info("engine.flac", line)
             line.startsWith("[Engine] FALLBACK") -> diag.warn("engine.fallback", line)
@@ -239,7 +243,7 @@ public class Yue2EngineClient(private val context: Context, private val diag: Di
         service = null
         try { context.unbindService(conn) } catch (_: Exception) {}
         val data = linkedMapOf<String, Any?>("ok" to result.ok, "elapsed_ms" to System.currentTimeMillis() - startedAt,
-            "device" to result.device, "audio_seconds" to result.seconds, "truncated" to result.truncated, "score_generated" to result.scoreGenerated,
+            "device" to result.device, "audio_seconds" to result.seconds, "truncated" to result.truncated, "faded_s" to result.fadedSeconds, "score_generated" to result.scoreGenerated,
             "audio_bytes" to result.audio?.length(), "audio_ext" to result.audio?.extension, "flac_error" to result.flacError, "stage" to result.stage, "error" to result.error)
         if (result.ok) diag.info("engine.result", "generation finished", data)
         else diag.error("engine.result", "generation failed", data)
