@@ -197,6 +197,7 @@ static std::string generate(const std::string & request_json,
                      r.mp3_bitrate, r.peak_clip)) {
         return failure("write", "cannot write " + audio_path);
     }
+    // song.score is the supplied ABC when one was given, else the model's own plan
     std::string score = song.score.empty() ? r.abc : song.score;
     if (!score.empty()) write_text(out_base + ".abc", score);
     Yue2Request replay = request_replay(r, score, pipeline_format_tokens(song.tokens), 0, 0);
@@ -206,7 +207,8 @@ static std::string generate(const std::string & request_json,
     snprintf(nums, sizeof(nums),
              "\"seconds\":%.3f,\"frames\":%d,\"truncated\":%s,\"lm_seed\":%lld,\"seed\":%lld,\"score_generated\":%s",
              (double) song.T_audio / YUE2_SAMPLE_RATE, song.T_lat, song.truncated ? "true" : "false",
-             (long long) replay.lm_seed, (long long) replay.seed, song.score.empty() ? "false" : "true");
+             (long long) replay.lm_seed, (long long) replay.seed,
+             r.cot != "off" && r.abc.empty() && !song.score.empty() ? "true" : "false");
     return "{\"ok\":true," + std::string(nums) + ",\"audio\":\"" + json_escape(audio_path) + "\",\"score\":\"" +
            json_escape(score.empty() ? "" : out_base + ".abc") + "\",\"replay\":\"" + json_escape(out_base + ".json") +
            "\"}";
