@@ -42,6 +42,8 @@ public data class EngineResult(
     /** Per-stage timings from the engine's own lines (see [EngineTimings]). */
     val timings: Map<String, Any?> = emptyMap(),
     val timingSummary: String = "",
+    /** Set when a FLAC job's conversion failed; [audio] is then the WAV yue2.cpp wrote. */
+    val flacError: String? = null,
 ) {
     public companion object {
         internal fun parse(json: String): EngineResult {
@@ -59,6 +61,7 @@ public data class EngineResult(
                 scoreGenerated = o.optBoolean("score_generated"),
                 raw = json,
                 device = o.optString("device", "").ifEmpty { null },
+                flacError = o.optString("flac_error", "").ifEmpty { null },
             )
         }
 
@@ -167,6 +170,7 @@ public class Yue2EngineClient(private val context: Context, private val diag: Di
                         putInt(EngineProtocol.KEY_THREADS, options.cpuThreads)
                         putString(EngineProtocol.KEY_DEVICE, options.device.wire)
                         putString(EngineProtocol.KEY_POWER_MODE, options.powerMode.wire)
+                        putBoolean(EngineProtocol.KEY_FLAC, EngineRequest.flacOutput(options))
                     }
                 })
             }
@@ -202,6 +206,8 @@ public class Yue2EngineClient(private val context: Context, private val diag: Di
         listener?.onLine(line)
         when {
             line.startsWith("[Placement]") -> diag.info("engine.placement", line)
+            line.startsWith("[FLAC] FAILED") -> diag.warn("engine.flac", line)
+            line.startsWith("[FLAC]") -> diag.info("engine.flac", line)
             line.startsWith("[Engine] FALLBACK") -> diag.warn("engine.fallback", line)
             line.startsWith("[Engine] device") || line.startsWith("[Engine] NPU required") ||
                 line.startsWith("ggml-hex:") -> diag.info("engine.device", line)
@@ -234,7 +240,7 @@ public class Yue2EngineClient(private val context: Context, private val diag: Di
         try { context.unbindService(conn) } catch (_: Exception) {}
         val data = linkedMapOf<String, Any?>("ok" to result.ok, "elapsed_ms" to System.currentTimeMillis() - startedAt,
             "device" to result.device, "audio_seconds" to result.seconds, "truncated" to result.truncated, "score_generated" to result.scoreGenerated,
-            "audio_bytes" to result.audio?.length(), "stage" to result.stage, "error" to result.error)
+            "audio_bytes" to result.audio?.length(), "audio_ext" to result.audio?.extension, "flac_error" to result.flacError, "stage" to result.stage, "error" to result.error)
         if (result.ok) diag.info("engine.result", "generation finished", data)
         else diag.error("engine.result", "generation failed", data)
         val l = listener

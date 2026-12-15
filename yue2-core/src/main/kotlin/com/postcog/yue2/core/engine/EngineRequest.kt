@@ -12,7 +12,10 @@ public data class EngineOptions(
     val durationSeconds: Double,
     /** Flow-matching ODE steps (upstream default 32). */
     val steps: Int = 32,
-    /** "mp3", "wav16", "wav24" or "wav32". */
+    /**
+     * "mp3", "wav16", "wav24", "wav32", or "flac16"/"flac24": yue2.cpp writes the WAV of that
+     * depth and the engine process converts it losslessly to FLAC ([EngineRequest.flacOutput]).
+     */
     val outputFormat: String = "mp3",
     /** CPU threads for the engine; 0 keeps yue2.cpp's own choice (half the cores). */
     val cpuThreads: Int = 0,
@@ -24,7 +27,7 @@ public data class EngineOptions(
     init {
         require(durationSeconds > 0 && durationSeconds <= 600) { "duration must be in (0, 600] seconds" }
         require(steps in 1..200) { "steps must be in 1..200" }
-        require(outputFormat in setOf("mp3", "wav16", "wav24", "wav32")) { "unknown output format" }
+        require(outputFormat in EngineRequest.OUTPUT_FORMATS) { "unknown output format" }
         require(cpuThreads in 0..32) { "cpu threads must be in 0..32" }
     }
 }
@@ -65,6 +68,18 @@ public object EngineRequest {
     /** Semantic codec frames per second of audio. */
     public const val FRAME_RATE: Int = 25
 
+    public val OUTPUT_FORMATS: Set<String> = setOf("mp3", "wav16", "wav24", "wav32", "flac16", "flac24")
+
+    /** The format yue2.cpp itself writes: FLAC jobs ask it for the WAV of the same depth. */
+    public fun engineFormat(format: String): String = when (format) {
+        "flac16" -> "wav16"
+        "flac24" -> "wav24"
+        else -> format
+    }
+
+    /** True when the engine process should turn yue2.cpp's WAV into FLAC after the job. */
+    public fun flacOutput(options: EngineOptions): Boolean = options.outputFormat.startsWith("flac")
+
     public fun toJson(request: SongRequest, options: EngineOptions): String {
         val map = linkedMapOf<String, Any?>(
             "style" to request.style,
@@ -75,7 +90,7 @@ public object EngineRequest {
             "lm_seed" to request.seed,
             "seed" to request.seed,
             "steps" to options.steps,
-            "output_format" to options.outputFormat,
+            "output_format" to engineFormat(options.outputFormat),
         )
         request.abc?.let { map["abc"] = it }
         request.cfgScale?.let { map["cfg_scale"] = it }
