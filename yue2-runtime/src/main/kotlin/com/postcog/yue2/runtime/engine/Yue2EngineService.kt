@@ -45,6 +45,7 @@ public class Yue2EngineService : Service() {
             return
         }
         jobRan = true
+        pointDspAtAppLibraries()
         Thread({
             val result = try {
                 NativeEngine.loadError?.let { err ->
@@ -56,6 +57,7 @@ public class Yue2EngineService : Service() {
                     data.getString(EngineProtocol.KEY_OUT_BASE)!!,
                     data.getInt(EngineProtocol.KEY_MAX_SEQ),
                     data.getInt(EngineProtocol.KEY_THREADS),
+                    data.getString(EngineProtocol.KEY_DEVICE) ?: "auto",
                 ) { line -> send(reply, EngineProtocol.MSG_LINE, EngineProtocol.KEY_LINE, String(line, Charsets.UTF_8)) }
             } catch (t: Throwable) {
                 """{"ok":false,"stage":"service","error":${quote("${t.javaClass.simpleName}: ${t.message}")}}"""
@@ -63,6 +65,21 @@ public class Yue2EngineService : Service() {
             send(reply, EngineProtocol.MSG_RESULT, EngineProtocol.KEY_RESULT, result)
             busy.set(false)
         }, "yue2-engine").apply { priority = Thread.MAX_PRIORITY }.start()
+    }
+
+    /**
+     * The NPU half of ggml-hexagon (libggml-htp-v<arch>.so) ships in this app's native library
+     * folder, which the app's manifest keeps extracted on disk. The FastRPC loader on the DSP side
+     * finds it through these variables; ggml-hexagon reads GGML_HEXAGON_LIBHTP_DIR first.
+     */
+    private fun pointDspAtAppLibraries() {
+        val dir = applicationInfo.nativeLibraryDir
+        try {
+            android.system.Os.setenv("GGML_HEXAGON_LIBHTP_DIR", dir, true)
+            android.system.Os.setenv("ADSP_LIBRARY_PATH", dir, true)
+        } catch (e: Exception) {
+            Log.w(TAG, "setenv failed: ${e.message}")
+        }
     }
 
     private fun send(to: Messenger, what: Int, key: String, value: String) {
@@ -110,6 +127,7 @@ internal object EngineProtocol {
     const val KEY_OUT_BASE = "out_base"
     const val KEY_MAX_SEQ = "max_seq"
     const val KEY_THREADS = "cpu_threads"
+    const val KEY_DEVICE = "device"
     const val KEY_LINE = "line"
     const val KEY_RESULT = "result"
 }

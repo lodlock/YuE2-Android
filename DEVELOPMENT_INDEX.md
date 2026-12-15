@@ -17,7 +17,7 @@ Where things are and where each kind of record lives. Branch: `claude/vibrant-cl
 |---|---|---|
 | `yue2-core` | Pure Kotlin/JVM: YuE2 protocol, native-ABC toolkit, lyrics checks, preflight, diagnostics model | core-api + abc |
 | `yue2-runtime` | Android library: NPU/device probe (JNI), diagnostics store, yue2.cpp engine (JNI, `:yue2engine` process service + client), model installer | android-engine + native-runtime |
-| `third_party/yue2.cpp` | Pinned submodule (MIT), compiled unmodified | native-runtime |
+| `third_party/yue2.cpp` | Pinned submodule (MIT); a build-time copy of `src/` gets small patches (threads, placement report) | native-runtime |
 | `app` | Standalone test app "YuE2 Lab" (application id `com.postcog.yue2`) | standalone-app |
 | `yue2-core/src/test/resources` | Parity fixtures generated from upstream's Python tool | test-fixtures |
 
@@ -31,5 +31,9 @@ clearance and integration acceptance are different things.
 |---|---|---|---|---|---|
 | M1 foundation | pass (cloud, JDK 21) | pass (NDK 30) | pass, dev-signed (CI run #2) | build 2 installed on OnePlus 15 | capability probe and preflight ran; NPU v81 + unsigned PD reported (no NPU execution yet) |
 | M2 ABC import | not started | | | | |
-| M3 engine on CPU | pass (61 tests) | pass (yue2.cpp CPU, NDK 30, thread patch) | pass (CI) | build 7 installed | 30 s generated and played (66 min, CPU 4 threads) |
-| M4–M5 | not started | | | | |
+| M3 engine on CPU | pass (61 tests) | pass (yue2.cpp CPU, NDK 30, thread patch) | pass (CI) | build 7 and 8 installed | 30 s generated and played (66 min, 4 threads); speed test 67 s at 8 threads |
+| M4 NPU | pass (63 tests); host CPU run checks fallback + placement | pass (ggml-hexagon + HTP v73–v81 skels, Hexagon SDK 6.7.0.1) | pass locally; CI pending | not yet | not yet: no NPU execution observed |
+| M5 | not started | | | | |
+
+Distribution clearance of the Hexagon DSP libraries in the APK: **pending** (see docs/ROADMAP.md).
+Resource acceptance and integration acceptance: not assessed.

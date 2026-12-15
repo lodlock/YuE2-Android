@@ -35,6 +35,8 @@ public data class EngineResult(
     val truncated: Boolean,
     val scoreGenerated: Boolean,
     val raw: String,
+    /** Device the engine ran on ("HTP0" for the Hexagon NPU, "CPU"); null when it failed before choosing. */
+    val device: String? = null,
     /** Per-stage timings from the engine's own lines (see [EngineTimings]). */
     val timings: Map<String, Any?> = emptyMap(),
     val timingSummary: String = "",
@@ -54,6 +56,7 @@ public data class EngineResult(
                 truncated = o.optBoolean("truncated"),
                 scoreGenerated = o.optBoolean("score_generated"),
                 raw = json,
+                device = o.optString("device", "").ifEmpty { null },
             )
         }
 
@@ -121,7 +124,7 @@ public class Yue2EngineClient(private val context: Context, private val diag: Di
             "cot" to request.cot.name.lowercase(), "seed" to request.seed,
             "style_chars" to request.style.length, "lyrics_chars" to request.lyrics.length,
             "abc_chars" to (request.abc?.length ?: 0), "abc_sha256" to request.abc?.let(::sha256),
-            "duration_s" to options.durationSeconds, "steps" to options.steps, "format" to options.outputFormat, "cpu_threads" to options.cpuThreads,
+            "duration_s" to options.durationSeconds, "steps" to options.steps, "format" to options.outputFormat, "cpu_threads" to options.cpuThreads, "device" to options.device.wire,
             "max_seq" to maxSeq, "kv_mb_est" to EngineRequest.kvMegabytes(maxSeq),
             "model" to model.name, "model_bytes" to model.length(), "vae" to vae.name, "vae_bytes" to vae.length(),
         ))
@@ -140,6 +143,7 @@ public class Yue2EngineClient(private val context: Context, private val diag: Di
                         putString(EngineProtocol.KEY_OUT_BASE, outBase.absolutePath)
                         putInt(EngineProtocol.KEY_MAX_SEQ, maxSeq)
                         putInt(EngineProtocol.KEY_THREADS, options.cpuThreads)
+                        putString(EngineProtocol.KEY_DEVICE, options.device.wire)
                     }
                 })
             }
@@ -173,6 +177,12 @@ public class Yue2EngineClient(private val context: Context, private val diag: Di
         diag.debug("engine.line", line)
         timings.add(line)
         listener?.onLine(line)
+        when {
+            line.startsWith("[Placement]") -> diag.info("engine.placement", line)
+            line.startsWith("[Engine] FALLBACK") -> diag.warn("engine.fallback", line)
+            line.startsWith("[Engine] device") || line.startsWith("[Engine] NPU required") ||
+                line.startsWith("ggml-hex:") -> diag.info("engine.device", line)
+        }
         val p = EngineProgressParser.parse(line) ?: return
         if (p.stage != lastStage) {
             diag.info("engine.stage", p.stage.label, mapOf("stage" to p.stage.name,
@@ -200,7 +210,7 @@ public class Yue2EngineClient(private val context: Context, private val diag: Di
         service = null
         try { context.unbindService(conn) } catch (_: Exception) {}
         val data = linkedMapOf<String, Any?>("ok" to result.ok, "elapsed_ms" to System.currentTimeMillis() - startedAt,
-            "audio_seconds" to result.seconds, "truncated" to result.truncated, "score_generated" to result.scoreGenerated,
+            "device" to result.device, "audio_seconds" to result.seconds, "truncated" to result.truncated, "score_generated" to result.scoreGenerated,
             "audio_bytes" to result.audio?.length(), "stage" to result.stage, "error" to result.error)
         if (result.ok) diag.info("engine.result", "generation finished", data)
         else diag.error("engine.result", "generation failed", data)

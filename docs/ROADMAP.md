@@ -25,12 +25,16 @@ ABC with chords and `cot = melody` for one without. This is upstream behaviour, 
 - [ ] **M2: ABC import.** Convert ordinary ABC (single voice, `L:1/8`, titles, `M:C`, and so on)
   into YuE2's native two-voice dialect, with a clear report of anything that cannot be converted
   exactly. Also MIDI preview of a score and transposition.
-- [ ] **M3: engine on CPU** (code done, waiting for the phone run). yue2.cpp (pinned submodule,
+- [x] **M3: engine on CPU** (30 s generated on the OnePlus 15, build 7). yue2.cpp (pinned submodule,
   MIT) is compiled into `libyue2engine.so` and runs in its own `:yue2engine` process. The app
   downloads or imports the pinned GGUF files (SHA-256 checked), generates with progress, cancel,
   playback and sharing, and logs every stage. Done when a song is generated on the OnePlus 15.
-- [ ] **M4: NPU.** Move the heavy matrix work to the Hexagon NPU, measure each stage, and fall
-  back per stage to GPU/CPU.
+- [ ] **M4: NPU** (code in build 9+, waiting for the phone run). ggml-hexagon is built in CI with
+  the Hexagon SDK from the Snapdragon toolchain image. The engine has a device choice: Automatic
+  (NPU, else CPU with a FALLBACK line), NPU only (strict: fails at stage "device") and CPU only.
+  Each stage logs a `[Placement]` line with its operations per backend, so a stage is called NPU
+  only when its work ran there. Next: measure, then fp16/BF16 weights, multiple DSP sessions and
+  the OpenCL GPU backend for comparison.
 - [ ] **M5: LODNARB module.** A versioned, typed job API (probe capabilities, validate assets,
   create ABC / song jobs, observe, cancel, release, get result) that the host adapts; the host
   supplies storage, permission policy, resource admission and model-source adapters. Then an Expo/React Native module wrapping `yue2-runtime`, with a small
@@ -48,6 +52,13 @@ ABC with chords and `cot = melody` for one without. This is upstream behaviour, 
 
 ## Licences to keep in view
 
+- **Hexagon DSP libraries: distribution clearance PENDING.** The public APK includes
+  `libggml-htp-v73/v75/v79/v81.so`, built from MIT ggml-hexagon sources with Hexagon SDK 6.7.0.1
+  (owner's decision, 15 Dec 2026: "option 1"). The SDK NOTICE says use is "subject to the terms
+  of your license from Qualcomm" and has no explicit runtime redistribution clause. Precedent:
+  Qualcomm's own GenieX (BSD-3) and llama.cpp's Snapdragon release builds ship these libraries.
+  Before LODNARB or any store release, confirm the SDK licence terms (or get written clearance).
+
 - Code here: MIT. Ported upstream files keep Apache-2.0 notices (see `NOTICE`).
 - **YuE2 model weights: CC BY-NC 4.0.** Songs made with them are for non-commercial use, and
   that applies to LODNARB too if it ships this model.
@@ -57,6 +68,9 @@ ABC with chords and `cot = melody` for one without. This is upstream behaviour, 
 - Confirm on the OnePlus 15 that FastRPC reports v81 and unsigned PD to an ordinary app (the M1
   device check records this). Earlier research saw a second DSP with `max_sessions=0`; do not
   assume more than one NPU session.
+- The Hexagon DSP is 32-bit: one session maps at most about 3.2 GB (ggml-hexagon's default
+  `max_vmem`). The Q5_K_M language model plus cache fits one session; the 7.2 GB BF16 backbone
+  would need several sessions (`GGML_HEXAGON_DEVICES`) and yue2.cpp uses one backend today.
 - Memory headroom on the test phone. yue2.cpp's STRICT store keeps one half resident at a time:
   the language model (about 1.5 GB at Q5_K_M) plus its cache (sized per job, about 0.4 GB for a
   30 s test and about 0.9 GB for the owner's 163 s song), then the NAR and VAE (about 1.1 GB).

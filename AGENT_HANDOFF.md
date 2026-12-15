@@ -1,6 +1,64 @@
 # Agent handoff
 
-## Current state: milestone 3 (engine on CPU), code done, phone run pending
+## Current state: milestone 4 (Hexagon NPU), code done, phone run pending
+
+- **Owner decision (15 Dec 2026):** "option 1": the public APK ships the Hexagon-built DSP
+  libraries; distribution clearance is a separate row, still **pending** (ROADMAP, NOTICE).
+- **Build:** `yue2-runtime/build.gradle.kts` passes `-DYUE2_HEXAGON_SDK` from env
+  `HEXAGON_SDK_ROOT` (or Gradle property `yue2.hexagonSdk`). With it, CMakeLists turns on
+  `GGML_HEXAGON` (with `PREBUILT_LIB_DIR=android_aarch64` and `HEXAGON_TOOLS_ROOT` read from
+  `hexagon_sdk.json`), builds the `htp-v73/v75/v79/v81` ExternalProjects as dependencies of
+  `libyue2engine.so`, and copies `libggml-htp-v*.so` next to it so AGP packages them. Without the
+  SDK the build is CPU only, as before.
+- **SDK source:** `/opt/hexagon/6.7.0.0` (SDK 6.7.0.1, Hexagon Tools 21.0.04) from
+  `ghcr.io/snapdragon-toolchain/arm64-android:v0.8`, digest
+  `sha256:e39e5e9c0957550a92c0de756b7556d81196c7c7f7328ed80de252bfb4878adf` (10.0 GB image).
+  CI pulls it, copies only that folder out, deletes the image, and caches the folder
+  (`actions/cache@v6`, key by digest). A CI step fails the build unless the four skels are in the APK.
+- **Device choice:** `EngineOptions.device` (`ComputeDevice` AUTO / NPU / CPU) goes to the JNI.
+  `select_device` lists the ggml devices, then for AUTO and NPU opens a trial HTP0 session
+  (yue2.cpp's `backend_init` would `exit(1)` on a failing device). NPU fails the job at stage
+  `device` with the reason. AUTO falls back to CPU with `[Engine] FALLBACK: ...`. The result JSON
+  has `"device"`. The service sets `GGML_HEXAGON_LIBHTP_DIR` and `ADSP_LIBRARY_PATH` to
+  `nativeLibraryDir`, and the app uses `jniLibs.useLegacyPackaging = true` so that folder holds
+  real files. The runtime manifest declares `libcdsprpc.so` (optional) as a native library.
+- **Placement report:** `yue2_placement.h` is appended to the build copy of `backend.h`. It wraps
+  `backend_sched_new` (records the stage label from `backend_init`) and
+  `ggml_backend_sched_alloc_graph`, and prints one line per stage and graph shape:
+  `[Placement] LM: 1057 nodes, 1 splits; CPU=691; mul_mat CPU=183/183`. Core `EngineTimings`
+  parses these (largest graph per stage), the summary shows matmul share off the CPU per stage,
+  and the client logs `engine.placement`, `engine.fallback` and `engine.device` (including
+  `ggml-hex:` lines).
+- **UI:** Device spinner in section 4 (saved in prefs); the speed test uses it; the result says
+  which device ran.
+
+### M4 verified results (cloud container, not the phone)
+
+- Source tests: 63 pass (core 52, runtime 11). New: placement parsing, fallback recording.
+- Native build with the SDK: pass. APK (debug) contains `libyue2engine.so` 29.7 MB,
+  `libggml-htp-v73.so` 1,884,104 B, `-v75` 1,888,520 B, `-v79` 1,876,424 B, `-v81` 1,900,680 B;
+  native libraries stored compressed (legacy packaging).
+- Host x86 run (CPU build, same JNI and patched sources, sample, 5 s, 4 steps, 2 threads, device
+  auto): `device mode auto; devices: CPU`, then `FALLBACK: NPU unavailable (this build has no
+  Hexagon NPU backend)`; placement lines `LM: 1057 nodes ... mul_mat CPU=183/183`,
+  `NAR: 1163 nodes ... CPU=200/200`, `VAE: 495 nodes ... CPU=6/6`; result ok, `"device":"CPU"`,
+  5.0 s of audio.
+- Not verified: anything on the DSP. No HTP session has been opened on a phone yet.
+
+### Status rows (M4)
+
+| Row | State |
+|---|---|
+| Source tests | pass (63) |
+| Native build | pass (local, NDK 30 + Hexagon SDK 6.7.0.1) |
+| APK build/signature | pass locally (dev key); CI run pending |
+| Installed app | pending |
+| Physical inference on NPU | pending |
+| Resource acceptance | not assessed |
+| Distribution clearance (DSP libraries) | **pending** |
+| Integration acceptance (LODNARB) | not started |
+
+## Milestone 3 record (engine on CPU)
 
 - **Branch:** `claude/vibrant-clarke-k5bcr7`. M3 commits: `c88fa88` (engine build, engine process,
   core engine/model code) and the app commit after it (model install, Generate UI).
@@ -149,17 +207,17 @@ yue2.cpp, llama.cpp docs) and the fixture generator script. Nothing was written 
 
 ## Blocked / needs the owner
 
-1. Decide whether a public APK may include the Hexagon-built DSP library (see Next action 2).
+1. Distribution clearance for the Hexagon DSP libraries (Qualcomm SDK terms); pending, does not
+   block testing.
+2. The NPU speed test on the phone (docs/TESTING.md, milestone 4).
 
 ## Next action
 
-1. M4: the bundled ggml (yue2.cpp's fork, 9b044a1) contains `ggml-hexagon` (HMX f16/w8a8 matmul,
-   flash attention, Q5_K dequantisation to fp16) and `ggml-opencl` (Adreno). Build them with
-   `ghcr.io/snapdragon-toolchain/arm64-android:v0.8` (NDK, Hexagon SDK 6.7, OpenCL SDK) in CI,
-   then load `libggml-htp-v81.so` from the APK's native library directory (unsigned PD; the phone
-   reports UNSIGNED_PD=1).
-2. Distribution clearance for the Hexagon-built DSP library is a separate row and is still pending.
-   Precedent: Qualcomm's GenieX (BSD-3) builds the same preset and ships `libggml-htp-v*.so` in
-   its releases.
-3. M4: build ggml's Hexagon backend with the Snapdragon toolchain image in CI and measure it per
-   stage. Never label a run "NPU" unless that stage actually ran on the NPU.
+1. Phone: NPU-only quick speed test, then CPU-only for comparison. Read `engine.device` (did the
+   HTP0 session open? which `ggml-hex:` errors?) and `engine.placement` (share of matmuls on HTP0
+   per stage). Benchmark to beat (owner, geode at fp16 on the NPU): 4 min of song in 14 min.
+2. If the session fails: check the skel path (`GGML_HEXAGON_LIBHTP_DIR`), unsigned PD, and
+   `GGML_HEXAGON_VERBOSE=1`. If memory (`max_vmem`) fails: try Q5 with a shorter context, then
+   multiple sessions.
+3. Then: BF16 backbone (7.17 GB) in the manifest with its hash, fp16 path on HMX; the 32-bit DSP
+   needs several sessions for it. OpenCL GPU backend as a comparison. ADPF hint experiment.

@@ -24,6 +24,7 @@ internal object NativeEngine {
         outBase: String,
         maxSeq: Int,
         cpuThreads: Int,
+        deviceMode: String,
         listener: LineListener,
     ): String
 

@@ -40,6 +40,11 @@ android {
         }
     }
 
+    packaging {
+        // Keep native libraries as real files in nativeLibraryDir: the Hexagon DSP loads its half of
+        // ggml-hexagon (libggml-htp-v<arch>.so) by file path, which cannot point inside the APK.
+        jniLibs.useLegacyPackaging = true
+    }
     buildFeatures {
         buildConfig = true
     }

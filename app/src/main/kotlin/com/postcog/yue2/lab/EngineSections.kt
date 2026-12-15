@@ -16,6 +16,7 @@ import android.widget.ProgressBar
 import android.widget.Spinner
 import android.widget.TextView
 import androidx.core.content.FileProvider
+import com.postcog.yue2.core.engine.ComputeDevice
 import com.postcog.yue2.core.engine.EngineOptions
 import com.postcog.yue2.core.engine.EngineRequest
 import com.postcog.yue2.core.models.ModelAsset
@@ -49,6 +50,7 @@ class EngineSections(
     private lateinit var stepsIn: EditText
     private lateinit var formatSpinner: Spinner
     private lateinit var threadsSpinner: Spinner
+    private lateinit var deviceSpinner: Spinner
     private lateinit var estimateOut: TextView
     private lateinit var progress: ProgressBar
     private lateinit var genOut: TextView
@@ -82,7 +84,9 @@ class EngineSections(
 
         col.addView(a.heading("4. Generate"))
         col.addView(a.note(
-            "Runs YuE2 on the phone's CPU (no NPU yet). It is slow: try 20–30 seconds first. Duration caps how much " +
+            "Runs YuE2 on the phone. Device: Automatic tries the Snapdragon NPU and falls back to the CPU (the log and " +
+                "result say which); NPU only fails instead of falling back. The result lists, per stage, how much ran on " +
+                "the NPU. Try 20–30 seconds first. Duration caps how much " +
                 "audio is made; a longer song is cut at that point. Keep the app open; the screen stays on while it works.",
         ))
         backboneSpinner = Spinner(a).apply {
@@ -99,6 +103,11 @@ class EngineSections(
             adapter = ArrayAdapter(a, android.R.layout.simple_spinner_dropdown_item, THREADS.map { if (it == 0) "auto (half)" else "$it" })
             setSelection(THREADS.indexOf(prefs.getInt("threads", 8)).coerceAtLeast(0))
         }
+        deviceSpinner = Spinner(a).apply {
+            adapter = ArrayAdapter(a, android.R.layout.simple_spinner_dropdown_item, ComputeDevice.entries.map { it.label })
+            setSelection(ComputeDevice.fromWire(prefs.getString("device", null)).ordinal)
+        }
+        col.addView(labelled("Device", deviceSpinner))
         col.addView(LinearLayout(a).apply {
             orientation = LinearLayout.HORIZONTAL
             addView(labelled("CPU threads", threadsSpinner), LinearLayout.LayoutParams(0, -2, 1f))
@@ -120,8 +129,8 @@ class EngineSections(
             a.button("Quick speed test") { speedTest() },
             a.button("Cancel") { jobs.cancelGeneration() },
         ))
-        col.addView(a.note("Quick speed test: the built-in sample, 5 s of audio, 8 steps, with the threads chosen above. " +
-            "A few minutes; compare thread counts with it before a long song."))
+        col.addView(a.note("Quick speed test: the built-in sample, 5 s of audio, 8 steps, with the device and threads chosen above. " +
+            "A few minutes; compare devices and thread counts with it before a long song."))
         progress = ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal).apply { max = 1000 }
         col.addView(progress)
         genOut = a.output().also { col.addView(it) }
@@ -142,6 +151,7 @@ class EngineSections(
             .putString("steps", stepsIn.text.toString())
             .putString("format", FORMATS[formatSpinner.selectedItemPosition])
             .putInt("threads", THREADS[threadsSpinner.selectedItemPosition])
+            .putString("device", device().wire)
             .apply()
     }
     fun onDestroy() { player?.release(); player = null }
@@ -150,6 +160,10 @@ class EngineSections(
         orientation = LinearLayout.VERTICAL
         addView(a.note(label)); addView(v)
     }
+
+    private fun deviceName(d: String?) = when (d) { "HTP0" -> "the NPU (HTP0)"; null -> "?"; else -> d }
+
+    private fun device() = ComputeDevice.entries[deviceSpinner.selectedItemPosition]
 
     private fun backbone() = ModelManifest.BACKBONES[backboneSpinner.selectedItemPosition]
 
@@ -181,7 +195,7 @@ class EngineSections(
             g == null -> "Nothing generated yet."
             running -> "⏳ ${g.stage} · ${elapsed(g.startedAt)}" + (g.fraction?.let { " · ${(it * 100).toInt()}% of this stage" } ?: "")
             g.result?.ok == true -> g.result.let { r ->
-                "✅ Done in ${elapsed(g.startedAt)}: ${"%.1f".format(r.seconds)} s of audio" +
+                "✅ Done in ${elapsed(g.startedAt)}: ${"%.1f".format(r.seconds)} s of audio on ${deviceName(r.device)}" +
                     (if (r.truncated) " (cut at the duration you set)" else "") +
                     (if (r.scoreGenerated) "\nThe model wrote its own score (Share score to see it)." else "") +
                     (if (r.timingSummary.isNotEmpty()) "\n\n" + r.timingSummary else "")
@@ -211,6 +225,7 @@ class EngineSections(
             steps = stepsIn.text.toString().trim().toInt(),
             outputFormat = FORMATS[formatSpinner.selectedItemPosition],
             cpuThreads = THREADS[threadsSpinner.selectedItemPosition],
+            device = device(),
         )
     } catch (e: Exception) {
         genOut.text = "❌ Duration must be 1–600 seconds and steps 1–200."
@@ -262,8 +277,8 @@ class EngineSections(
         val threads = THREADS[threadsSpinner.selectedItemPosition]
         val req = SongRequest(com.postcog.yue2.core.Samples.STYLE, com.postcog.yue2.core.Samples.LYRICS,
             com.postcog.yue2.core.protocol.Cot.FULL, abc = com.postcog.yue2.core.Samples.ABC)
-        val opt = EngineOptions(durationSeconds = 5.0, steps = 8, outputFormat = "mp3", cpuThreads = threads)
-        diag.info("speed_test", "quick speed test", mapOf("cpu_threads" to threads, "backbone" to backbone().id))
+        val opt = EngineOptions(durationSeconds = 5.0, steps = 8, outputFormat = "mp3", cpuThreads = threads, device = device())
+        diag.info("speed_test", "quick speed test", mapOf("cpu_threads" to threads, "device" to device().wire, "backbone" to backbone().id))
         val err = jobs.generate(req, opt, backbone(), ModelManifest.VAE_F32)
         if (err != null) genOut.text = "❌ $err"
         player?.release(); player = null

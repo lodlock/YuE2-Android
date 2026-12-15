@@ -50,6 +50,18 @@ The engine runs on the CPU for now. It is slow, and the first run is to see that
 5. A failure or crash is logged. Copy the log either way, because the timings of each stage are
    what we need for the NPU work.
 
+## What to test (milestone 4: NPU, build 9 and later)
+
+1. Section 4 now has **Device**: *Automatic (NPU, else CPU)*, *NPU only* and *CPU only*.
+2. Choose **NPU only**, CPU threads **8**, backbone Q5_K_M, and tap *Quick speed test*. If the NPU
+   cannot start, it fails straight away at stage "device" with the reason; copy the log.
+3. If it works, the result shows "on the NPU (HTP0)" and one line per stage (LM, NAR, VAE) saying
+   how many operations ran on HTP0 and on the CPU. Then run the same test with **CPU only** for
+   comparison (about 67 s with 8 threads in build 8).
+4. If both work, try your own song with *Automatic*, 30 s first.
+5. Copy the log after each run. The `engine.device` and `engine.placement` lines are the evidence
+   of what ran on the NPU.
+
 ## Send the results
 
 Tap **Copy log** and paste it into our chat. That's the easiest way. Or use **Share log file**
