@@ -1,0 +1,16 @@
+[versions]
+agp = "9.5.3"
+kotlin = "2.4.21"
+junit = "4.13.2"
+androidxCore = "1.17.0"
+orgJson = "20261213"
+
+[libraries]
+junit = { module = "junit:junit", version.ref = "junit" }
+androidx-core = { module = "androidx.core:core", version.ref = "androidxCore" }
+org-json = { module = "org.json:json", version.ref = "orgJson" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+android-library = { id = "com.android.library", version.ref = "agp" }
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }

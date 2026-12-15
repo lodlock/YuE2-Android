@@ -1,0 +1,38 @@
+package io.github.lodlock.yue2.lab
+
+import android.app.Application
+import android.os.Build
+import io.github.lodlock.yue2.runtime.DiagnosticsStore
+
+class LabApp : Application() {
+    lateinit var store: DiagnosticsStore
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        store = DiagnosticsStore(this)
+        store.installCrashHandler()
+        val d = store.diagnostics
+        d.info(
+            "app_start", "YuE2 Lab started",
+            linkedMapOf(
+                "version" to BuildConfig.VERSION_NAME,
+                "build" to BuildConfig.BUILD_NUMBER,
+                "commit" to BuildConfig.GIT_SHA,
+                "device" to "${Build.MANUFACTURER} ${Build.MODEL}",
+                "sdk_int" to Build.VERSION.SDK_INT,
+            ),
+        )
+        runCatching { store.previousSession() }.onSuccess { prev ->
+            when {
+                prev == null -> d.info("previous_session", "No earlier session")
+                prev.endedCleanly -> d.info("previous_session", "Earlier session ended cleanly", mapOf("id" to prev.id, "events" to prev.events))
+                else -> d.warn(
+                    "previous_session", "Earlier session did NOT end cleanly",
+                    mapOf("id" to prev.id, "events" to prev.events, "unfinished_steps" to prev.unfinishedSteps, "crashes" to prev.crashes),
+                )
+            }
+        }.onFailure { d.error("previous_session", "Could not read earlier session", mapOf("error" to it.toString())) }
+        runCatching { store.prune() }
+    }
+}
