@@ -17,7 +17,7 @@ Where things are and where each kind of record lives. Branch: `claude/vibrant-cl
 |---|---|---|
 | `yue2-core` | Pure Kotlin/JVM: YuE2 protocol, native-ABC toolkit, lyrics checks, preflight, diagnostics model | core-api + abc |
 | `yue2-runtime` | Android library: NPU/device probe (JNI), diagnostics store; future engine host | android-engine + native-runtime |
-| `app` | Standalone test app "YuE2 Lab" (`io.github.lodlock.yue2.lab`) | standalone-app |
+| `app` | Standalone test app "YuE2 Lab" (application id `com.postcog.yue2`) | standalone-app |
 | `yue2-core/src/test/resources` | Parity fixtures generated from upstream's Python tool | test-fixtures |
 
 ## Milestone status

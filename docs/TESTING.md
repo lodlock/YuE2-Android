@@ -12,6 +12,9 @@ You need only the phone: no computer, no USB, no developer mode.
 
 The top of the app shows **Build N (commit)**. Quote it with every report.
 
+The app id is `com.postcog.yue2`. The very first test APK (build 0, sent through the chat) used
+an older id, so it shows up as a separate "YuE2 Lab". Uninstall that one.
+
 If Android says "App not installed", uninstall YuE2 Lab once and install again. That only
 happens if the signing key ever changes.
 

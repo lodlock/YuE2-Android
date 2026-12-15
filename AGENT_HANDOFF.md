@@ -17,6 +17,9 @@
   DSPRPC_GET_DSP_INFO` on CDSP: arch, unsigned PD, HVX, VTCM, HMX). It runs nothing on the DSP.
   Also a device report and a diagnostics store (`files/diagnostics/session-*.jsonl`, flushed per
   line; previous-session unfinished-step detection; crash handler; zip/clipboard/Downloads export).
+- Identity (owner decision, 15 Dec 2026): application id `com.postcog.yue2`; Kotlin packages
+  `com.postcog.yue2.core`, `com.postcog.yue2.runtime`, `com.postcog.yue2.lab`. The first APK the
+  owner installed (build 0, `io.github.lodlock.yue2.lab`) is a different app and can be uninstalled.
 - `app` (YuE2 Lab): device check, song input (style, lyrics, ABC, mode, seed), check song, strip
   chords, prompt preview, file open, diagnostics export.
 - CI: `.github/workflows/android.yml` builds, runs tests, uploads artifacts and publishes the
@@ -51,8 +54,6 @@ yue2.cpp, llama.cpp docs) and the fixture generator script. Nothing was written 
 ## Blocked / needs the owner
 
 1. Run **Device check** and **Check song** on the phone, then send the copied log.
-2. Decide the package/application id: currently `io.github.lodlock.yue2.*`. LODNARB uses
-   `com.postcog.lodnarb`; a `com.postcog.*` id may fit better. It is cheap to change now.
 
 ## Next action
 
