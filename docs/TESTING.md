@@ -29,6 +29,23 @@ happens if the signing key ever changes.
    Errors say what part of the ABC is outside YuE2's native format.
 4. *Strip chords* and *Show prompt* show what the model would be given.
 
+## What to test (milestone 3: first song on the phone)
+
+The engine runs on the CPU for now. It is slow, and the first run is to see that it works at all.
+
+1. **Models** (section 3): tap *Download* for **YuE2-3B-Q5_K_M** (2.6 GB) and for the
+   **VAE** (0.5 GB). Use Wi-Fi. Each file is checked against its SHA-256 after downloading;
+   that takes a little while and is shown as "checking SHA-256". If the download stops, tap
+   *Download* again and it resumes. Wait for "✅ installed and verified" on both.
+   If you already have these files, *Import model file…* copies one in and checks it the same way.
+2. **Generate** (section 4), first test: *Load sample song*, leave **Duration 30** and **Flow
+   steps 32**, and tap *Generate*. Keep the app open. The screen stays on, and the stage and
+   time are shown. When it is done, tap *Play / stop*.
+3. If that works, try your own song, but with a short duration first (for example 30–60 s;
+   it is cut there). *Use score length* sets the duration to the whole song.
+4. A failure or crash is logged. Copy the log either way, because the timings of each stage are
+   what we need for the NPU work.
+
 ## Send the results
 
 Tap **Copy log** and paste it into our chat. That's the easiest way. Or use **Share log file**
@@ -36,6 +53,7 @@ Tap **Copy log** and paste it into our chat. That's the easiest way. Or use **Sh
 
 The log records every step: when it started, how long it took, what it found, and any error.
 It includes the previous session too if that one crashed, so a crash is never silent. Your
-lyrics and ABC are not copied into the log: only their length, a short hash, the section names
+lyrics and ABC are not copied into the log (the engine's own messages are checked for song
+text, which is removed): only their length, a short hash, the section names
 and, for an ABC error, the few characters where it failed. The device report does include the
 phone model and system details.

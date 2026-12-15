@@ -1,6 +1,44 @@
 # Agent handoff
 
-## Current state (milestone 1)
+## Current state: milestone 3 (engine on CPU), code done, phone run pending
+
+- **Branch:** `claude/vibrant-clarke-k5bcr7`. M3 commits: `c88fa88` (engine build, engine process,
+  core engine/model code) and the app commit after it (model install, Generate UI).
+- **Engine:** `third_party/yue2.cpp` is a git submodule pinned at `1c5453a75dc8a52176dcb4dba21e5398bdd5e142`
+  (MIT, 14 Dec 2026). Its `ggml` submodule is at `9b044a1dabb929ba14444fab3fdff5ddebe067ee`. It is
+  compiled unmodified: CPU backend only, Release `-O3`, `armv8.2-a+dotprod+fp16+i8mm`, static, no
+  OpenMP, into `libyue2engine.so` (23.4 MB unstripped in the debug APK). It needs only liblog,
+  libandroid, libm, libdl and libc.
+- **JNI** (`yue2-runtime/src/main/cpp/yue2_engine_jni.cpp`): it captures stderr through a pipe and
+  forwards it line by line, supports cancel, and returns result JSON. It writes `song.mp3|wav`,
+  `song.abc` (the score) and `song.json` (upstream's replay request) under `files/outputs/<time>/`.
+- **Process model:** `Yue2EngineService` runs in `:yue2engine` and talks over a Messenger.
+  `Yue2EngineClient` logs every step: `engine.request` (sizes and hashes only), `engine.bind`,
+  `engine.line` (redacted), `engine.stage`, `engine.problem`, `engine.result` and `engine.died`.
+  The engine process ends itself after each job. `LabApp` does nothing in the engine process.
+- **Models:** `ModelManifest` pins `Serveurperso/YuE2-GGUF` at revision
+  `e630f2b8f6aedf8254c3186438633c1b5eeaf80a` (sizes and SHA-256 in the file; weights CC BY-NC 4.0).
+  `ModelInstaller` downloads only when the user asks. It resumes with HTTP Range, verifies SHA-256
+  before accepting a file, imports through SAF by size and hash, and invalidates a file if it
+  changes. Hugging Face redirects downloads to `us.aws.cdn.hf.co`.
+- **App:** section 3 Models (download, verify, delete, import, cancel, free space) and section 4
+  Generate (backbone, duration, flow steps, mp3/wav16, score-length button, memory estimate,
+  progress, cancel, play, share audio and score). A foreground keep-alive service (`dataSync`, or
+  `mediaProcessing` on API 35+) plus a partial wake lock run while a job runs, and the screen is
+  kept on while the app is visible.
+
+### M3 verified results (cloud container)
+
+| Check | Result |
+|---|---|
+| `./gradlew test` | 57 tests, 0 failures: yue2-core 48, yue2-runtime 9. The runtime tests include a local HTTP server checking Range resume, hash rejection, marker invalidation and import rejection |
+| Native build (NDK 30, arm64) | `libyue2engine.so` builds, exports the 3 JNI symbols; `.cxx/Release` uses `-O3` and the i8mm march |
+| APK | `:app:assembleDebug` OK; the merged manifest has `Yue2EngineService` with `process=":yue2engine"`; both native libraries are in `lib/arm64-v8a` |
+| CI | run #5 (`c88fa88`) passed with submodules |
+| Host engine run | HOST_RUN_RESULT |
+| On the phone | **not yet run** |
+
+## Milestone 1 record
 
 - **Branch:** `claude/vibrant-clarke-k5bcr7` (default branch `main` is the untouched initial commit).
 - **Work:** see the commit log on this branch; the milestone-1 commit is the first one after `27173cd`.
@@ -73,13 +111,12 @@ yue2.cpp, llama.cpp docs) and the fixture generator script. Nothing was written 
 
 ## Blocked / needs the owner
 
-1. Run **Device check** and **Check song** on the phone, then send the copied log.
+1. Install the new build, then download Q5_K_M and the VAE (about 3.1 GB, Wi-Fi). Generate the
+   sample song at 30 s and 32 steps, and send the log (see docs/TESTING.md, milestone 3).
 
 ## Next action
 
-Re-prioritised after the physical evidence: the owner's ABC is already in YuE2's native dialect,
-so the ABC converter (M2) can wait. Next is M3 discovery:
-1. Pin the yue2.cpp and llama.cpp revisions.
-2. Inventory the YuE2 model assets (variants, sizes, hashes, licences).
-3. Build yue2.cpp for Android arm64 (CPU first).
-4. Plan memory with about 3.8 GB available, which means loading stages one at a time.
+1. Read the phone's M3 log: stage timings, peak memory, any `engine.died`.
+2. Fix whatever the phone shows, then try the owner's song at a short duration.
+3. M4: build ggml's Hexagon backend with the Snapdragon toolchain image in CI and measure it per
+   stage. Never label a run "NPU" unless that stage actually ran on the NPU.

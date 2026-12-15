@@ -1,0 +1,286 @@
+package com.postcog.yue2.lab
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.MediaPlayer
+import android.os.Build
+import android.os.SystemClock
+import android.text.InputType
+import android.view.View
+import android.view.WindowManager
+import android.widget.ArrayAdapter
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.Spinner
+import android.widget.TextView
+import androidx.core.content.FileProvider
+import com.postcog.yue2.core.engine.EngineOptions
+import com.postcog.yue2.core.engine.EngineRequest
+import com.postcog.yue2.core.models.ModelAsset
+import com.postcog.yue2.core.models.ModelManifest
+import com.postcog.yue2.core.preflight.SongPreflight
+import com.postcog.yue2.core.protocol.SongRequest
+import com.postcog.yue2.runtime.models.ModelInstaller
+import java.io.File
+import kotlin.math.ceil
+
+/**
+ * Sections 3 (Models) and 4 (Generate) of the test bench. The song itself comes from section 2
+ * through [songInput]; work runs in [Jobs] so it survives the screen.
+ */
+class EngineSections(
+    private val a: MainActivity,
+    private val songInput: () -> SongInput,
+) {
+    /** What section 2 holds; seed is null when it is not a whole number. */
+    data class SongInput(val style: String, val lyrics: String, val cot: com.postcog.yue2.core.protocol.Cot, val seed: Long?, val abc: String)
+
+    private val jobs get() = (a.application as LabApp).jobs
+    private val diag get() = (a.application as LabApp).store.diagnostics
+    private val prefs = a.getSharedPreferences("engine", 0)
+
+    private val assetStatus = LinkedHashMap<ModelAsset, TextView>()
+    private lateinit var transferOut: TextView
+    private lateinit var freeOut: TextView
+    private lateinit var backboneSpinner: Spinner
+    private lateinit var durationIn: EditText
+    private lateinit var stepsIn: EditText
+    private lateinit var formatSpinner: Spinner
+    private lateinit var estimateOut: TextView
+    private lateinit var progress: ProgressBar
+    private lateinit var genOut: TextView
+    private lateinit var linesOut: TextView
+    private lateinit var resultRow: View
+    private var player: MediaPlayer? = null
+    private val refresh: () -> Unit = { render() }
+
+    fun build(col: LinearLayout) {
+        col.addView(a.heading("3. Models"))
+        col.addView(a.note(
+            "Model files are downloaded only when you tap Download, from ${ModelManifest.SOURCE.repo} at a fixed " +
+                "revision (${ModelManifest.SOURCE.revision.take(10)}), and are accepted only if their SHA-256 matches. " +
+                "You can also import a file you already have. Weights: ${ModelManifest.SOURCE.license}. You need one backbone and the VAE.",
+        ))
+        freeOut = a.note("").also { col.addView(it) }
+        for (asset in ModelManifest.ALL) {
+            col.addView(TextView(a).apply { text = asset.description; setPadding(0, a.dp(8), 0, 0) })
+            assetStatus[asset] = a.note("").also { col.addView(it) }
+            col.addView(a.row(
+                a.button("Download") { askNotifications(); jobs.download(asset) },
+                a.button("Verify") { jobs.verify(asset) },
+                a.button("Delete") { confirmDelete(asset) },
+            ))
+        }
+        col.addView(a.row(
+            a.button("Import model file…") { a.pickModelFile() },
+            a.button("Cancel transfer") { jobs.cancelTransfer() },
+        ))
+        transferOut = a.output().also { col.addView(it) }
+
+        col.addView(a.heading("4. Generate"))
+        col.addView(a.note(
+            "Runs YuE2 on the phone's CPU (no NPU yet). It is slow: try 20–30 seconds first. Duration caps how much " +
+                "audio is made; a longer song is cut at that point. Keep the app open; the screen stays on while it works.",
+        ))
+        backboneSpinner = Spinner(a).apply {
+            adapter = ArrayAdapter(a, android.R.layout.simple_spinner_dropdown_item, ModelManifest.BACKBONES.map { it.fileName })
+            setSelection(ModelManifest.BACKBONES.indexOfFirst { it.id == prefs.getString("backbone", null) }.coerceAtLeast(0))
+        }
+        col.addView(backboneSpinner)
+        durationIn = a.input("Seconds", 1).apply { inputType = InputType.TYPE_CLASS_NUMBER; setText(prefs.getString("duration", "30")) }
+        stepsIn = a.input("Steps", 1).apply { inputType = InputType.TYPE_CLASS_NUMBER; setText(prefs.getString("steps", "32")) }
+        formatSpinner = Spinner(a).apply {
+            adapter = ArrayAdapter(a, android.R.layout.simple_spinner_dropdown_item, FORMATS)
+            setSelection(FORMATS.indexOf(prefs.getString("format", "mp3")).coerceAtLeast(0))
+        }
+        col.addView(LinearLayout(a).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(labelled("Duration (s)", durationIn), LinearLayout.LayoutParams(0, -2, 1f))
+            addView(labelled("Flow steps", stepsIn), LinearLayout.LayoutParams(0, -2, 1f))
+            addView(labelled("Format", formatSpinner), LinearLayout.LayoutParams(0, -2, 1f))
+        })
+        col.addView(a.row(
+            a.button("Use score length") { useScoreLength() },
+            a.button("Estimate memory") { estimate() },
+        ))
+        estimateOut = a.note("").also { col.addView(it) }
+        col.addView(a.row(
+            a.button("Generate") { generate() },
+            a.button("Cancel") { jobs.cancelGeneration() },
+        ))
+        progress = ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal).apply { max = 1000 }
+        col.addView(progress)
+        genOut = a.output().also { col.addView(it) }
+        linesOut = a.output().apply { textSize = 10f }.also { col.addView(it) }
+        resultRow = a.row(
+            a.button("Play / stop") { playOrStop() },
+            a.button("Share audio") { shareResult { it.audio } },
+            a.button("Share score (ABC)") { shareResult { it.score } },
+        ).also { col.addView(it) }
+    }
+
+    fun onResume() { jobs.listen(refresh); render() }
+    fun onPause() {
+        jobs.unlisten(refresh)
+        prefs.edit()
+            .putString("backbone", backbone().id)
+            .putString("duration", durationIn.text.toString())
+            .putString("steps", stepsIn.text.toString())
+            .putString("format", FORMATS[formatSpinner.selectedItemPosition])
+            .apply()
+    }
+    fun onDestroy() { player?.release(); player = null }
+
+    private fun labelled(label: String, v: View) = LinearLayout(a).apply {
+        orientation = LinearLayout.VERTICAL
+        addView(a.note(label)); addView(v)
+    }
+
+    private fun backbone() = ModelManifest.BACKBONES[backboneSpinner.selectedItemPosition]
+
+    private fun gb(b: Long) = "%.2f GB".format(b / 1e9)
+
+    private fun render() {
+        val inst = jobs.installer
+        freeOut.text = "Free space for models: ${gb(inst.freeBytes())}"
+        for ((asset, tv) in assetStatus) {
+            tv.text = when (val s = inst.status(asset)) {
+                ModelInstaller.Status.Installed -> "✅ installed and verified (${gb(asset.sizeBytes)})"
+                ModelInstaller.Status.Unverified -> "⚠️ present but not verified: tap Verify"
+                is ModelInstaller.Status.Partial -> "⏸ ${gb(s.bytes)} of ${gb(asset.sizeBytes)} downloaded: tap Download to resume"
+                ModelInstaller.Status.Missing -> "— not installed (${gb(asset.sizeBytes)})"
+            }
+        }
+        transferOut.text = jobs.transfer?.let { t ->
+            val pct = if (t.total > 0) " ${"%.1f".format(t.done * 100.0 / t.total)}% (${gb(t.done)} of ${gb(t.total)})" else ""
+            "${t.label}: ${t.phase}$pct" + (t.error?.let { "\n❌ $it" } ?: "")
+        } ?: "No transfer yet."
+
+        val g = jobs.generation
+        val running = jobs.generationRunning
+        if (running) a.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else a.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        progress.progress = ((g?.fraction ?: 0.0) * 1000).toInt()
+        progress.isIndeterminate = running && g?.fraction == null
+        genOut.text = when {
+            g == null -> "Nothing generated yet."
+            running -> "⏳ ${g.stage} · ${elapsed(g.startedAt)}" + (g.fraction?.let { " · ${(it * 100).toInt()}% of this stage" } ?: "")
+            g.result?.ok == true -> g.result.let { r ->
+                "✅ Done in ${elapsed(g.startedAt)}: ${"%.1f".format(r.seconds)} s of audio" +
+                    (if (r.truncated) " (cut at the duration you set)" else "") +
+                    (if (r.scoreGenerated) "\nThe model wrote its own score (Share score to see it)." else "")
+            }
+            else -> "❌ Failed at ${g.result?.stage}: ${g.result?.error}"
+        }
+        linesOut.text = g?.lines?.joinToString("\n").orEmpty()
+        resultRow.visibility = if (g?.result?.ok == true) View.VISIBLE else View.GONE
+    }
+
+    private fun elapsed(start: Long): String {
+        val s = (SystemClock.elapsedRealtime() - start) / 1000
+        return "%d:%02d".format(s / 60, s % 60)
+    }
+
+    private fun confirmDelete(asset: ModelAsset) {
+        android.app.AlertDialog.Builder(a)
+            .setMessage("Delete ${asset.fileName}? You would need to download or import it again.")
+            .setPositiveButton("Delete") { _, _ -> jobs.delete(asset) }
+            .setNegativeButton("Keep", null)
+            .show()
+    }
+
+    private fun options(): EngineOptions? = try {
+        EngineOptions(
+            durationSeconds = durationIn.text.toString().trim().toDouble(),
+            steps = stepsIn.text.toString().trim().toInt(),
+            outputFormat = FORMATS[formatSpinner.selectedItemPosition],
+        )
+    } catch (e: Exception) {
+        genOut.text = "❌ Duration must be 1–600 seconds and steps 1–200."
+        null
+    }
+
+    private fun preflight() = songInput().let { SongPreflight.check(it.style, it.lyrics, it.cot, it.seed ?: -1, it.abc) }
+
+    private fun useScoreLength() {
+        val score = preflight().score ?: run { genOut.text = "No valid ABC score to measure."; return }
+        val s = ceil(score.nominalSeconds.toDouble()).toInt() + 4
+        durationIn.setText(s.coerceIn(1, 600).toString())
+        diag.info("generate.duration", "duration set from score", mapOf("seconds" to s))
+        estimate()
+    }
+
+    private fun estimate(): SongRequest? {
+        val result = preflight()
+        val req = result.request ?: run { estimateOut.text = "Check the song first: it is not valid yet."; return null }
+        val opt = options() ?: return null
+        val seq = EngineRequest.maxSeq(req, opt)
+        val kv = EngineRequest.kvMegabytes(seq)
+        val ar = backbone().sizeBytes * 0.588 / 1e6
+        estimateOut.text = "Context $seq tokens · cache ≈ ${kv} MB · peak memory ≈ ${"%.1f".format((ar + kv) / 1000)} GB " +
+            "(language model + cache; the audio half is smaller and loads after it)."
+        return req
+    }
+
+    private fun generate() {
+        val result = preflight()
+        if (!result.ok || result.request == null) {
+            genOut.text = "❌ The song is not ready: tap “Check song” in section 2."
+            diag.warn("generate", "blocked by preflight", mapOf("summary" to result.summary()))
+            return
+        }
+        val opt = options() ?: return
+        estimate()
+        askNotifications()
+        val err = jobs.generate(result.request!!, opt, backbone(), ModelManifest.VAE_F32)
+        if (err != null) {
+            genOut.text = "❌ $err"
+            diag.warn("generate", "not started", mapOf("reason" to err))
+        }
+        player?.release(); player = null
+        render()
+    }
+
+    private fun playOrStop() {
+        player?.let { it.release(); player = null; diag.info("playback", "stopped"); return }
+        val f = jobs.generation?.result?.audio ?: return
+        try {
+            player = MediaPlayer().apply {
+                setDataSource(f.absolutePath)
+                setOnCompletionListener { release(); player = null }
+                prepare(); start()
+            }
+            diag.info("playback", "playing", mapOf("bytes" to f.length(), "format" to f.extension))
+        } catch (e: Exception) {
+            diag.error("playback", "could not play", mapOf("error" to e.toString()))
+            genOut.text = "❌ Could not play: ${e.message}"
+        }
+    }
+
+    private fun shareResult(pick: (com.postcog.yue2.runtime.engine.EngineResult) -> File?) {
+        val f = jobs.generation?.result?.let(pick)?.takeIf { it.isFile } ?: return
+        val uri = FileProvider.getUriForFile(a, "${a.packageName}.files", f)
+        diag.info("share_output", "sharing output", mapOf("file" to f.name, "bytes" to f.length()))
+        a.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+            type = when (f.extension) { "mp3" -> "audio/mpeg"; "wav" -> "audio/wav"; else -> "text/plain" }
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }, f.name))
+    }
+
+    private fun askNotifications() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            a.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+            !prefs.getBoolean("asked_notifications", false)
+        ) {
+            prefs.edit().putBoolean("asked_notifications", true).apply()
+            a.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 9)
+        }
+    }
+
+    private companion object {
+        val FORMATS = listOf("mp3", "wav16")
+    }
+}

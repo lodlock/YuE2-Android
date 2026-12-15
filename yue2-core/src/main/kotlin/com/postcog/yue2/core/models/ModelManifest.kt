@@ -13,8 +13,14 @@ public data class ModelAsset(
 }
 
 /** Where a set of assets comes from. Hugging Face is one source; the app also imports local files. */
-public data class ModelSource(val name: String, val repo: String, val revision: String, val license: String) {
-    public fun url(asset: ModelAsset): String = "https://huggingface.co/$repo/resolve/$revision/${asset.fileName}"
+public data class ModelSource(
+    val name: String,
+    val repo: String,
+    val revision: String,
+    val license: String,
+    val baseUrl: String = "https://huggingface.co",
+) {
+    public fun url(asset: ModelAsset): String = "$baseUrl/$repo/resolve/$revision/${asset.fileName}"
 }
 
 /**

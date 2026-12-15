@@ -60,6 +60,7 @@ class MainActivity : Activity() {
     private lateinit var songOut: TextView
     private lateinit var diagOut: TextView
 
+    private lateinit var engine: EngineSections
     private var lastDeviceReport: Map<String, Any?>? = null
 
     private val prefs by lazy { getSharedPreferences("song", Context.MODE_PRIVATE) }
@@ -73,34 +74,41 @@ class MainActivity : Activity() {
         diag.info("ui", "Main screen shown")
     }
 
+    override fun onResume() {
+        super.onResume()
+        engine.onResume()
+    }
+
     override fun onPause() {
         super.onPause()
         saveInputs()
+        engine.onPause()
     }
 
     override fun onDestroy() {
+        engine.onDestroy()
         worker.shutdown()
         super.onDestroy()
     }
 
     // ---- UI construction -------------------------------------------------------------------
 
-    private fun dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
+    internal fun dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
 
-    private fun heading(text: String) = TextView(this).apply {
+    internal fun heading(text: String) = TextView(this).apply {
         this.text = text
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
         setTypeface(typeface, Typeface.BOLD)
         setPadding(0, dp(18), 0, dp(6))
     }
 
-    private fun note(text: String) = TextView(this).apply {
+    internal fun note(text: String) = TextView(this).apply {
         this.text = text
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
         alpha = 0.75f
     }
 
-    private fun output() = TextView(this).apply {
+    internal fun output() = TextView(this).apply {
         typeface = Typeface.MONOSPACE
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
         setTextIsSelectable(true)
@@ -108,7 +116,7 @@ class MainActivity : Activity() {
         setBackgroundColor(0x11000000)
     }
 
-    private fun input(hint: String, lines: Int, mono: Boolean = false, wrap: Boolean = true) = EditText(this).apply {
+    internal fun input(hint: String, lines: Int, mono: Boolean = false, wrap: Boolean = true) = EditText(this).apply {
         this.hint = hint
         minLines = lines
         gravity = Gravity.TOP or Gravity.START
@@ -118,13 +126,13 @@ class MainActivity : Activity() {
         if (!wrap) setHorizontallyScrolling(true)
     }
 
-    private fun button(text: String, onClick: () -> Unit) = Button(this).apply {
+    internal fun button(text: String, onClick: () -> Unit) = Button(this).apply {
         this.text = text
         isAllCaps = false
         setOnClickListener { onClick() }
     }
 
-    private fun row(vararg views: View) = HorizontalScrollView(this).apply {
+    internal fun row(vararg views: View) = HorizontalScrollView(this).apply {
         addView(LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.HORIZONTAL
             views.forEach { addView(it) }
@@ -170,7 +178,12 @@ class MainActivity : Activity() {
         ))
         songOut = output().also { col.addView(it) }
 
-        col.addView(heading("3. Diagnostics"))
+        engine = EngineSections(this) {
+            EngineSections.SongInput(styleIn.text.toString(), lyricsIn.text.toString(), currentCot(), currentSeed(), abcIn.text.toString())
+        }
+        engine.build(col)
+
+        col.addView(heading("5. Diagnostics"))
         col.addView(note("Every step above is logged. Send the log back so we can see what happened on your phone."))
         col.addView(row(
             button("Copy log") { copyLog() },
@@ -334,6 +347,14 @@ class MainActivity : Activity() {
         songOut.text = "Sample loaded. Tap “Check song”."
     }
 
+    internal fun pickModelFile() {
+        diag.info("file_pick", "Opening file picker", mapOf("for" to "model"))
+        startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+        }, REQ_MODEL)
+    }
+
     private fun pick(requestCode: Int) {
         diag.info("file_pick", "Opening file picker", mapOf("for" to if (requestCode == REQ_ABC) "abc" else "lyrics"))
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -349,6 +370,11 @@ class MainActivity : Activity() {
         val uri = data?.data
         if (resultCode != RESULT_OK || uri == null) {
             diag.info("file_pick", "Picker closed without a file")
+            return
+        }
+        if (requestCode == REQ_MODEL) {
+            diag.info("file_pick", "model file chosen", mapOf("name" to displayName(uri)))
+            (application as LabApp).jobs.import(uri)
             return
         }
         try {
@@ -482,5 +508,6 @@ class MainActivity : Activity() {
     private companion object {
         const val REQ_ABC = 1
         const val REQ_LYRICS = 2
+        const val REQ_MODEL = 3
     }
 }
