@@ -5,5 +5,12 @@
              Snapdragon phones; apps targeting API 31+ must declare it to load it. Optional so the
              library still installs on phones without it. -->
         <uses-native-library android:name="libcdsprpc.so" android:required="false" />
+
+        <!-- yue2.cpp runs in its own process: a native abort or the out-of-memory killer then ends
+             the engine, not the app, and its memory is returned when each job ends. -->
+        <service
+            android:name=".engine.Yue2EngineService"
+            android:exported="false"
+            android:process=":yue2engine" />
     </application>
 </manifest>

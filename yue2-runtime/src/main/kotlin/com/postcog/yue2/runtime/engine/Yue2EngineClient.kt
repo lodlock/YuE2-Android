@@ -1,0 +1,188 @@
+package com.postcog.yue2.runtime.engine
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.os.Bundle
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.Message
+import android.os.Messenger
+import com.postcog.yue2.core.diag.Diagnostics
+import com.postcog.yue2.core.engine.EngineLineRedactor
+import com.postcog.yue2.core.engine.EngineOptions
+import com.postcog.yue2.core.engine.EngineProgress
+import com.postcog.yue2.core.engine.EngineProgressParser
+import com.postcog.yue2.core.engine.EngineRequest
+import com.postcog.yue2.core.engine.EngineStage
+import com.postcog.yue2.core.protocol.SongRequest
+import org.json.JSONObject
+import java.io.File
+import java.security.MessageDigest
+
+/** What a finished job produced, as reported by the engine. */
+public data class EngineResult(
+    val ok: Boolean,
+    val stage: String?,
+    val error: String?,
+    val audio: File?,
+    val score: File?,
+    val replay: File?,
+    val seconds: Double,
+    val truncated: Boolean,
+    val scoreGenerated: Boolean,
+    val raw: String,
+) {
+    public companion object {
+        internal fun parse(json: String): EngineResult {
+            val o = try { JSONObject(json) } catch (e: Exception) {
+                return EngineResult(false, "result", "unreadable engine result", null, null, null, 0.0, false, false, json)
+            }
+            fun file(key: String) = o.optString(key, "").takeIf { it.isNotEmpty() }?.let(::File)
+            return EngineResult(
+                ok = o.optBoolean("ok"),
+                stage = o.optString("stage", "").ifEmpty { null },
+                error = o.optString("error", "").ifEmpty { null },
+                audio = file("audio"), score = file("score"), replay = file("replay"),
+                seconds = o.optDouble("seconds", 0.0),
+                truncated = o.optBoolean("truncated"),
+                scoreGenerated = o.optBoolean("score_generated"),
+                raw = json,
+            )
+        }
+
+        internal fun died(stage: String) = EngineResult(
+            false, stage, "the engine process ended without a result (crash, out of memory, or killed by Android)",
+            null, null, null, 0.0, false, false, "",
+        )
+    }
+}
+
+public interface EngineListener {
+    public fun onProgress(progress: EngineProgress) {}
+    /** Every engine stderr line, already redacted of song text. */
+    public fun onLine(line: String) {}
+    public fun onFinished(result: EngineResult)
+}
+
+/**
+ * Runs one generation in [Yue2EngineService]'s process. All callbacks arrive on the main thread.
+ * Every step goes to [diag]: bind, the request summary (sizes and hashes, never song text), each
+ * engine line, progress stage changes, the result, or the engine process dying.
+ */
+public class Yue2EngineClient(private val context: Context, private val diag: Diagnostics) {
+    private val main = Handler(Looper.getMainLooper())
+    private var connection: ServiceConnection? = null
+    private var service: Messenger? = null
+    private var listener: EngineListener? = null
+    private var lastStage: EngineStage? = null
+    private var startedAt = 0L
+
+    public val running: Boolean get() = connection != null
+
+    public fun generate(
+        request: SongRequest,
+        options: EngineOptions,
+        model: File,
+        vae: File,
+        outBase: File,
+        listener: EngineListener,
+    ) {
+        check(connection == null) { "a job is already running" }
+        val maxSeq = EngineRequest.maxSeq(request, options)
+        val json = EngineRequest.toJson(request, options)
+        outBase.parentFile?.mkdirs()
+        this.listener = listener
+        lastStage = null
+        startedAt = System.currentTimeMillis()
+        diag.info("engine.request", "job submitted", linkedMapOf(
+            "cot" to request.cot.name.lowercase(), "seed" to request.seed,
+            "style_chars" to request.style.length, "lyrics_chars" to request.lyrics.length,
+            "abc_chars" to (request.abc?.length ?: 0), "abc_sha256" to request.abc?.let(::sha256),
+            "duration_s" to options.durationSeconds, "steps" to options.steps, "format" to options.outputFormat,
+            "max_seq" to maxSeq, "kv_mb_est" to EngineRequest.kvMegabytes(maxSeq),
+            "model" to model.name, "model_bytes" to model.length(), "vae" to vae.name, "vae_bytes" to vae.length(),
+        ))
+        val conn = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+                diag.info("engine.bind", "engine process connected")
+                val m = Messenger(binder).also { service = it }
+                m.send(Message.obtain(null, EngineProtocol.MSG_GENERATE).apply {
+                    replyTo = Messenger(incoming)
+                    data = Bundle().apply {
+                        putString(EngineProtocol.KEY_REQUEST, json)
+                        putString(EngineProtocol.KEY_MODEL, model.absolutePath)
+                        putString(EngineProtocol.KEY_VAE, vae.absolutePath)
+                        putString(EngineProtocol.KEY_OUT_BASE, outBase.absolutePath)
+                        putInt(EngineProtocol.KEY_MAX_SEQ, maxSeq)
+                    }
+                })
+            }
+
+            override fun onServiceDisconnected(name: ComponentName) = engineDied()
+            override fun onBindingDied(name: ComponentName) = engineDied()
+            override fun onNullBinding(name: ComponentName) = finish(EngineResult.died("bind"))
+        }
+        connection = conn
+        val bound = context.bindService(Intent(context, Yue2EngineService::class.java), conn, Context.BIND_AUTO_CREATE)
+        diag.info("engine.bind", if (bound) "binding engine process" else "bindService refused", mapOf("bound" to bound))
+        if (!bound) finish(EngineResult(false, "bind", "Android refused to start the engine service", null, null, null, 0.0, false, false, ""))
+    }
+
+    public fun cancel() {
+        diag.info("engine.cancel", "cancel requested", mapOf("stage" to lastStage?.name))
+        try { service?.send(Message.obtain(null, EngineProtocol.MSG_CANCEL)) } catch (_: Exception) {}
+    }
+
+    private val incoming = object : Handler(Looper.getMainLooper()) {
+        override fun handleMessage(msg: Message) {
+            when (msg.what) {
+                EngineProtocol.MSG_LINE -> onLine(msg.data.getString(EngineProtocol.KEY_LINE).orEmpty())
+                EngineProtocol.MSG_RESULT -> finish(EngineResult.parse(msg.data.getString(EngineProtocol.KEY_RESULT).orEmpty()))
+            }
+        }
+    }
+
+    private fun onLine(raw: String) {
+        val line = EngineLineRedactor.redact(raw)
+        diag.debug("engine.line", line)
+        listener?.onLine(line)
+        val p = EngineProgressParser.parse(line) ?: return
+        if (p.stage != lastStage) {
+            diag.info("engine.stage", p.stage.label, mapOf("stage" to p.stage.name,
+                "elapsed_ms" to System.currentTimeMillis() - startedAt))
+            lastStage = p.stage
+        }
+        if (p.problem) diag.warn("engine.problem", line)
+        listener?.onProgress(p)
+    }
+
+    private fun engineDied() {
+        if (connection == null) return
+        diag.error("engine.died", "engine process ended mid-job", mapOf("last_stage" to lastStage?.name,
+            "elapsed_ms" to System.currentTimeMillis() - startedAt))
+        finish(EngineResult.died(lastStage?.name?.lowercase() ?: "start"))
+    }
+
+    private fun finish(result: EngineResult) {
+        val conn = connection ?: return
+        connection = null
+        service = null
+        try { context.unbindService(conn) } catch (_: Exception) {}
+        val data = linkedMapOf<String, Any?>("ok" to result.ok, "elapsed_ms" to System.currentTimeMillis() - startedAt,
+            "audio_seconds" to result.seconds, "truncated" to result.truncated, "score_generated" to result.scoreGenerated,
+            "audio_bytes" to result.audio?.length(), "stage" to result.stage, "error" to result.error)
+        if (result.ok) diag.info("engine.result", "generation finished", data)
+        else diag.error("engine.result", "generation failed", data)
+        val l = listener
+        listener = null
+        main.post { l?.onFinished(result) }
+    }
+
+    private companion object {
+        fun sha256(s: String): String =
+            MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
+    }
+}

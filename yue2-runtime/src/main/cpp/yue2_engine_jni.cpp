@@ -1,0 +1,255 @@
+// yue2_engine_jni.cpp - the JNI face of yue2.cpp's generation pipeline.
+//
+// One blocking call runs a whole request (plan or supplied score -> semantic tokens -> flow
+// matching -> VAE -> audio file), the way yue2.cpp's yue-synth tool does, with three additions
+// for Android:
+//  - every line yue2.cpp writes to stderr (its progress and timing reports) is captured through a
+//    pipe and handed to a Java listener, so it reaches the diagnostics log;
+//  - a cancel flag that the pipeline polls between steps;
+//  - errors come back as a result object instead of a process exit where yue2.cpp allows it.
+//
+// This library is meant to run in its own process (see Yue2EngineService): a few yue2.cpp paths
+// still call exit() on fatal load errors, which must not take the app down.
+
+#include <android/log.h>
+#include <fcntl.h>
+#include <jni.h>
+#include <unistd.h>
+
+#include <atomic>
+#include <cstdio>
+#include <exception>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "audio-io.h"
+#include "backend.h"
+#include "pipeline.h"
+#include "request.h"
+#include "version.h"
+
+#define TAG "YuE2Engine"
+
+static std::atomic<bool> g_cancel{false};
+static std::atomic<bool> g_busy{false};
+static JavaVM *          g_vm = nullptr;
+
+static bool is_cancelled(void *) { return g_cancel.load(); }
+
+JNIEXPORT jint JNI_OnLoad(JavaVM * vm, void *) {
+    g_vm = vm;
+    return JNI_VERSION_1_6;
+}
+
+// ---- stderr capture ---------------------------------------------------------------------------
+
+class StderrCapture {
+  public:
+    StderrCapture(jobject listener, jmethodID on_line) : listener_(listener), on_line_(on_line) {}
+
+    bool start() {
+        if (pipe(fds_) != 0) return false;
+        fflush(stderr);
+        saved_ = dup(STDERR_FILENO);
+        if (saved_ < 0 || dup2(fds_[1], STDERR_FILENO) < 0) return false;
+        close(fds_[1]);
+        setvbuf(stderr, nullptr, _IONBF, 0);
+        reader_ = std::thread([this] { run(); });
+        return true;
+    }
+
+    void stop() {
+        fflush(stderr);
+        if (saved_ >= 0) {
+            dup2(saved_, STDERR_FILENO);  // the pipe loses its last writer: the reader sees EOF
+            close(saved_);
+            saved_ = -1;
+        }
+        if (reader_.joinable()) reader_.join();
+        close(fds_[0]);
+    }
+
+  private:
+    void emit(JNIEnv * env, const std::string & line) {
+        __android_log_print(ANDROID_LOG_INFO, TAG, "%s", line.c_str());
+        jbyteArray bytes = env->NewByteArray((jsize) line.size());
+        env->SetByteArrayRegion(bytes, 0, (jsize) line.size(), (const jbyte *) line.data());
+        env->CallVoidMethod(listener_, on_line_, bytes);
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        env->DeleteLocalRef(bytes);
+    }
+
+    void run() {
+        JNIEnv * env = nullptr;
+        if (g_vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return;
+        std::string pending;
+        char        buf[4096];
+        for (;;) {
+            ssize_t n = read(fds_[0], buf, sizeof(buf));
+            if (n <= 0) break;
+            pending.append(buf, (size_t) n);
+            size_t pos;
+            while ((pos = pending.find_first_of("\r\n")) != std::string::npos) {
+                std::string line = pending.substr(0, pos);
+                pending.erase(0, pos + 1);
+                if (!line.empty()) emit(env, line);
+            }
+        }
+        if (!pending.empty()) emit(env, pending);
+        g_vm->DetachCurrentThread();
+    }
+
+    jobject     listener_;
+    jmethodID   on_line_;
+    int         fds_[2] = { -1, -1 };
+    int         saved_  = -1;
+    std::thread reader_;
+};
+
+// ---- helpers ----------------------------------------------------------------------------------
+
+static std::string jstr(JNIEnv * env, jstring s) {
+    if (!s) return "";
+    const char * c = env->GetStringUTFChars(s, nullptr);
+    std::string  out(c);
+    env->ReleaseStringUTFChars(s, c);
+    return out;
+}
+
+static std::string json_escape(const std::string & s) {
+    std::string out;
+    for (unsigned char c : s) {
+        switch (c) {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                if (c < 0x20) {
+                    char b[8];
+                    snprintf(b, sizeof(b), "\\u%04x", c);
+                    out += b;
+                } else {
+                    out += (char) c;
+                }
+        }
+    }
+    return out;
+}
+
+static bool write_text(const std::string & path, const std::string & text) {
+    FILE * f = fopen(path.c_str(), "wb");
+    if (!f) return false;
+    bool ok = fwrite(text.data(), 1, text.size(), f) == text.size();
+    return fclose(f) == 0 && ok;
+}
+
+static std::string failure(const std::string & stage, const std::string & error) {
+    return "{\"ok\":false,\"stage\":\"" + json_escape(stage) + "\",\"error\":\"" + json_escape(error) + "\"}";
+}
+
+// Runs one request. out_base is a path without extension: the audio goes to out_base.mp3/.wav,
+// the score to out_base.abc and the replay request to out_base.json.
+static std::string generate(const std::string & request_json,
+                            const std::string & model_path,
+                            const std::string & vae_path,
+                            const std::string & out_base,
+                            int                 max_seq) {
+    Yue2Request r;
+    request_init(&r);
+    if (!request_parse_json(&r, request_json.c_str())) return failure("request", "request JSON rejected by yue2.cpp");
+    r.lm_batch_size    = 1;
+    r.synth_batch_size = 1;
+    request_resolve_seed(&r);
+
+    bool      is_mp3  = true;
+    WavFormat wav_fmt = WAV_S16;
+    if (!audio_parse_format(r.output_format.c_str(), is_mp3, wav_fmt)) return failure("request", "unknown output format");
+
+    fprintf(stderr, "[Engine] yue2.cpp %s, max_seq %d, cot %s, duration %.1f s, steps %d, seeds %lld/%lld\n", YUE2_VERSION,
+            max_seq, r.cot.c_str(), r.duration, r.steps, (long long) r.lm_seed, (long long) r.seed);
+
+    ModelStore *       store = store_create(EVICT_STRICT);
+    Yue2Pipeline       pipeline;
+    Yue2PipelineParams params;
+    params.max_seq = max_seq;
+    pipeline.store = store;
+    if (!pipeline_configure(&pipeline, model_path.c_str(), vae_path.c_str(), params)) {
+        store_free(store);
+        return failure("configure", "could not read the backbone (tokenizer or config)");
+    }
+
+    std::vector<Yue2Song> songs;
+    std::string           error;
+    bool                  ok = pipeline_generate(&pipeline, r, &songs, &error, is_cancelled, nullptr);
+    pipeline_free(&pipeline);
+    store_free(store);
+    if (!ok || songs.empty()) {
+        if (g_cancel.load()) return failure("cancelled", "cancelled");
+        return failure("generate", error.empty() ? "generation failed (see log)" : error);
+    }
+
+    Yue2Song &  song       = songs[0];
+    std::string audio_path = out_base + (is_mp3 ? ".mp3" : ".wav");
+    if (!audio_write(audio_path.c_str(), song.audio.data(), song.T_audio, YUE2_SAMPLE_RATE, is_mp3, wav_fmt,
+                     r.mp3_bitrate, r.peak_clip)) {
+        return failure("write", "cannot write " + audio_path);
+    }
+    std::string score = song.score.empty() ? r.abc : song.score;
+    if (!score.empty()) write_text(out_base + ".abc", score);
+    Yue2Request replay = request_replay(r, score, pipeline_format_tokens(song.tokens), 0, 0);
+    write_text(out_base + ".json", request_to_json(&replay) + "\n");
+
+    char nums[256];
+    snprintf(nums, sizeof(nums),
+             "\"seconds\":%.3f,\"frames\":%d,\"truncated\":%s,\"lm_seed\":%lld,\"seed\":%lld,\"score_generated\":%s",
+             (double) song.T_audio / YUE2_SAMPLE_RATE, song.T_lat, song.truncated ? "true" : "false",
+             (long long) replay.lm_seed, (long long) replay.seed, song.score.empty() ? "false" : "true");
+    return "{\"ok\":true," + std::string(nums) + ",\"audio\":\"" + json_escape(audio_path) + "\",\"score\":\"" +
+           json_escape(score.empty() ? "" : out_base + ".abc") + "\",\"replay\":\"" + json_escape(out_base + ".json") +
+           "\"}";
+}
+
+// ---- JNI --------------------------------------------------------------------------------------
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_postcog_yue2_runtime_engine_NativeEngine_nativeGenerate(JNIEnv * env, jclass, jstring request_json,
+                                                                  jstring model_path, jstring vae_path,
+                                                                  jstring out_base, jint max_seq, jobject listener) {
+    if (g_busy.exchange(true)) return env->NewStringUTF(failure("busy", "a generation is already running").c_str());
+    g_cancel = false;
+
+    jclass    cls     = env->GetObjectClass(listener);
+    jmethodID on_line = env->GetMethodID(cls, "onLine", "([B)V");
+    jobject   global  = env->NewGlobalRef(listener);
+
+    StderrCapture capture(global, on_line);
+    bool          capturing = capture.start();
+
+    std::string result;
+    try {
+        result = generate(jstr(env, request_json), jstr(env, model_path), jstr(env, vae_path), jstr(env, out_base),
+                          (int) max_seq);
+    } catch (const std::bad_alloc &) {
+        result = failure("memory", "out of memory (std::bad_alloc)");
+    } catch (const std::exception & e) {
+        result = failure("exception", e.what());
+    } catch (...) {
+        result = failure("exception", "unknown C++ exception");
+    }
+    if (capturing) capture.stop();
+    env->DeleteGlobalRef(global);
+    g_busy = false;
+    return env->NewStringUTF(result.c_str());
+}
+
+extern "C" JNIEXPORT void JNICALL Java_com_postcog_yue2_runtime_engine_NativeEngine_nativeCancel(JNIEnv *, jclass) {
+    g_cancel = true;
+}
+
+extern "C" JNIEXPORT jstring JNICALL Java_com_postcog_yue2_runtime_engine_NativeEngine_nativeVersion(JNIEnv * env,
+                                                                                                    jclass) {
+    return env->NewStringUTF(YUE2_VERSION);
+}

@@ -1,0 +1,32 @@
+package com.postcog.yue2.runtime.engine
+
+/**
+ * The JNI binding to yue2.cpp (libyue2engine.so). Blocking; call it on a worker thread, and in
+ * the engine process only: see [Yue2EngineService].
+ */
+internal object NativeEngine {
+    /** Receives every line yue2.cpp writes to stderr, as UTF-8 bytes. */
+    fun interface LineListener {
+        fun onLine(line: ByteArray)
+    }
+
+    val loadError: String? = try {
+        System.loadLibrary("yue2engine")
+        null
+    } catch (t: Throwable) {
+        "${t.javaClass.simpleName}: ${t.message}"
+    }
+
+    @JvmStatic external fun nativeGenerate(
+        requestJson: String,
+        modelPath: String,
+        vaePath: String,
+        outBase: String,
+        maxSeq: Int,
+        listener: LineListener,
+    ): String
+
+    @JvmStatic external fun nativeCancel()
+
+    @JvmStatic external fun nativeVersion(): String
+}

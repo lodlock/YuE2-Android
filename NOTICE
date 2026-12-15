@@ -15,5 +15,14 @@ Each ported file states its origin and what was changed.
 The native NPU probe (yue2-runtime/src/main/cpp/npu_probe.c) uses the public FastRPC interface
 constants of https://github.com/quic/fastrpc (BSD-3-Clause); no FastRPC code is copied.
 
+The music engine (yue2-runtime/src/main/cpp, libyue2engine.so) is built from the pinned git
+submodule third_party/yue2.cpp (https://github.com/ServeurpersoCom/yue2.cpp, commit 1c5453a),
+compiled unmodified. Its components and licences, each with its licence text in that tree:
+- yue2.cpp, including its mp3 encoder (mp3/): MIT, Copyright (c) 2023-2026 The yue2.cpp authors
+- ggml (third_party/yue2.cpp/ggml): MIT, Copyright (c) 2023-2026 The ggml authors
+- yyjson (vendor/yyjson): MIT, Copyright (c) 2020 YaoYuan
+- minimp3 (vendor/minimp3): CC0 1.0 public domain dedication, https://github.com/lieff/minimp3
+cpp-httplib (vendor/, MIT) is in the submodule but not compiled into the app.
+
 MODEL WEIGHTS ARE NOT PART OF THIS REPOSITORY. The YuE2 model weights (m-a-p) are licensed
 CC BY-NC 4.0: music generated with them is for non-commercial use.
