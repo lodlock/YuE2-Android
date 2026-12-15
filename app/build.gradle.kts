@@ -9,11 +9,11 @@ val buildNumber = (System.getenv("YUE2_BUILD_NUMBER") ?: "0").toInt()
 val gitSha = (System.getenv("YUE2_GIT_SHA") ?: "local").take(7)
 
 android {
-    namespace = "io.github.lodlock.yue2.lab"
+    namespace = "com.postcog.yue2.lab"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "io.github.lodlock.yue2.lab"
+        applicationId = "com.postcog.yue2"
         minSdk = 28
         targetSdk = 36
         versionCode = 1 + buildNumber

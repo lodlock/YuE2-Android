@@ -5,7 +5,7 @@ plugins {
 }
 
 android {
-    namespace = "io.github.lodlock.yue2.runtime"
+    namespace = "com.postcog.yue2.runtime"
     compileSdk = 36
     ndkVersion = "30.0.16248370"
 

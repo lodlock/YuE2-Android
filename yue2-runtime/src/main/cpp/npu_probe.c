@@ -28,7 +28,7 @@ static char g_error[512];
 // Returns [status, rc0, value0, rc1, value1, ...]. status: 0 ok, -1 dlopen failed, -2 symbol
 // missing. rc is the FastRPC return code of each query (0 = success).
 JNIEXPORT jintArray JNICALL
-Java_io_github_lodlock_yue2_runtime_NpuProbe_nativeQuery(JNIEnv *env, jclass clazz, jint domain, jintArray attrs) {
+Java_com_postcog_yue2_runtime_NpuProbe_nativeQuery(JNIEnv *env, jclass clazz, jint domain, jintArray attrs) {
     (void) clazz;
     g_error[0] = 0;
     jsize n = (*env)->GetArrayLength(env, attrs);
@@ -67,7 +67,7 @@ Java_io_github_lodlock_yue2_runtime_NpuProbe_nativeQuery(JNIEnv *env, jclass cla
 }
 
 JNIEXPORT jstring JNICALL
-Java_io_github_lodlock_yue2_runtime_NpuProbe_nativeLastError(JNIEnv *env, jclass clazz) {
+Java_com_postcog_yue2_runtime_NpuProbe_nativeLastError(JNIEnv *env, jclass clazz) {
     (void) clazz;
     return (*env)->NewStringUTF(env, g_error);
 }
