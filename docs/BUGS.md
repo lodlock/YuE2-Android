@@ -12,3 +12,4 @@
 | Y-8 | open | CPU threads are fixed by upstream at half the cores (4 of 8 on the OnePlus 15). More threads would need an upstream option or a patch. |
 | Y-9 | watch | The native build targets `armv8.2-a+dotprod+fp16+i8mm`. A phone without int8 matrix-multiply instructions would crash with an illegal instruction in the engine process. The OnePlus 15 has them. |
 | Y-10 | watch | Generation is protected by a foreground service and a wake lock, and the screen is kept on while the app is visible. If Android still kills the engine under memory pressure, the log shows `engine.died`. |
+| Y-11 | fixed | The engine result reported `score_generated: true` for a supplied ABC, because upstream copies the supplied score into `song.score`. Found in the host run; it now reports true only when the model planned the score. |
