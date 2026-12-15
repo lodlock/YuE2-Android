@@ -33,8 +33,8 @@
 | Native build | `libyue2probe.so` arm64-v8a, exports both JNI symbols, needs only libdl/liblog/libm/libc |
 | APK | `:app:assembleDebug` OK; minSdk 28, targetSdk 36; `uses-native-library libcdsprpc.so` present; signed with the dev key |
 | Upstream accepts the sample ABC | yes (upstream `abc_tools.parse`: 8 bars, 240/11 s) |
-| CI on GitHub | not yet run (first push pending at time of writing) |
-| On the phone | **not verified.** The owner has the APK; the device-check log is not yet received. |
+| CI on GitHub | run #2 (`f2e0589`): all steps passed; `dev-latest` pre-release holds `yue2-lab.apk` (7,023,715 bytes, `com.postcog.yue2`, versionCode 3, dev-key signature SHA-256 `b5970d79…c93b`), checked by downloading the asset through the API. Run #1 (`eb79a21`) was cancelled by the next push. |
+| On the phone | **not verified.** The owner installed an early build-0 APK (old app id); the `com.postcog.yue2` build and its device-check log are not yet reported. |
 
 Nothing here shows NPU execution: the probe only reads capabilities.
 
