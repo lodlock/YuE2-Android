@@ -1,0 +1,32 @@
+# Development index
+
+Where things are and where each kind of record lives. Branch: `claude/vibrant-clarke-k5bcr7`.
+
+| Record | File |
+|---|---|
+| Latest state, exact results, next action | [AGENT_HANDOFF.md](AGENT_HANDOFF.md) |
+| Plan, engine research, licences | [docs/ROADMAP.md](docs/ROADMAP.md) |
+| Known bugs and open issues | [docs/BUGS.md](docs/BUGS.md) |
+| Phone install / test / report steps | [docs/TESTING.md](docs/TESTING.md) |
+| Third-party attribution | [NOTICE](NOTICE), [third_party/](third_party) |
+| Dev signing key (public, dev only) | [keystore/README.md](keystore/README.md) |
+
+## Modules
+
+| Module | Role | Maps to the LODNARB reference's proposed shape |
+|---|---|---|
+| `yue2-core` | Pure Kotlin/JVM: YuE2 protocol, native-ABC toolkit, lyrics checks, preflight, diagnostics model | core-api + abc |
+| `yue2-runtime` | Android library: NPU/device probe (JNI), diagnostics store; future engine host | android-engine + native-runtime |
+| `app` | Standalone test app "YuE2 Lab" (`io.github.lodlock.yue2.lab`) | standalone-app |
+| `yue2-core/src/test/resources` | Parity fixtures generated from upstream's Python tool | test-fixtures |
+
+## Milestone status
+
+Status rows are kept separate, as the project's governance requires: source tests, native build,
+APK build/signature, installed app, physical inference, resource acceptance, distribution
+clearance and integration acceptance are different things.
+
+| Milestone | Source tests | Native build | APK build | Installed on phone | Physical result |
+|---|---|---|---|---|---|
+| M1 foundation | pass (cloud, JDK 21) | pass (NDK 30) | pass, dev-signed | owner downloaded build 0+b75f588, not yet reported | pending owner's device check log |
+| M2–M5 | not started | | | | |

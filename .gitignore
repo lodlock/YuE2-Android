@@ -33,3 +33,6 @@ google-services.json
 
 # Android Profiling
 *.hprof
+
+# Exception: the deliberately public development signing key (see keystore/README.md).
+!keystore/dev-debug.jks

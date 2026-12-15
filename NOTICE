@@ -1,0 +1,19 @@
+YuE2-Android
+Copyright (c) 2026 lodlock
+Licensed under the MIT License (see LICENSE).
+
+This project includes code ported from the YuE2 project
+(https://github.com/multimodal-art-projection/YuE), Copyright (c) 2026 the YuE2 authors,
+licensed under the Apache License, Version 2.0 (see third_party/YuE2-LICENSE):
+
+- yue2-core/.../abc/NativeAbc.kt        ported from skills/yue2-music/scripts/abc_tools.py
+- yue2-core/.../protocol/YuE2Protocol.kt ported from src/yue2/protocol.py
+- yue2-core/src/test/.../NativeAbcTest.kt test cases ported from tests/test_skill_abc_tools.py
+
+Each ported file states its origin and what was changed.
+
+The native NPU probe (yue2-runtime/src/main/cpp/npu_probe.c) uses the public FastRPC interface
+constants of https://github.com/quic/fastrpc (BSD-3-Clause); no FastRPC code is copied.
+
+MODEL WEIGHTS ARE NOT PART OF THIS REPOSITORY. The YuE2 model weights (m-a-p) are licensed
+CC BY-NC 4.0: music generated with them is for non-commercial use.

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- FastRPC client to the Hexagon cDSP (NPU). Listed as a public vendor library on
+             Snapdragon phones; apps targeting API 31+ must declare it to load it. Optional so the
+             library still installs on phones without it. -->
+        <uses-native-library android:name="libcdsprpc.so" android:required="false" />
+    </application>
+</manifest>
