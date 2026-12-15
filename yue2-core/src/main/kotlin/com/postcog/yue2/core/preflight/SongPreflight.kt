@@ -7,6 +7,7 @@ import com.postcog.yue2.core.lyrics.LyricsCheck
 import com.postcog.yue2.core.lyrics.LyricsReport
 import com.postcog.yue2.core.protocol.Cot
 import com.postcog.yue2.core.protocol.SongRequest
+import kotlin.math.ceil
 
 public enum class Severity { ERROR, WARNING, INFO }
 
@@ -54,6 +55,15 @@ public data class PreflightResult(
  */
 public object SongPreflight {
     private val BPM_IN_STYLE = Regex("(?i)\\b(\\d{2,3})\\s*bpm\\b")
+    private val ENDING_TAG = Regex("(?i).*\\b(outro|ending|end|coda|fade.?out)\\b.*")
+
+    /**
+     * Length cap for a song with a score: the score's nominal length plus room for the model's
+     * own outro and end token (the larger of 20 s and 15 %). yue2.cpp's duration is a cap, and
+     * a cap at the score's length cut a 162.6 s song mid-phrase on the phone (build 16).
+     */
+    public fun lengthCapForScore(nominalSeconds: Double): Int =
+        ceil(nominalSeconds + maxOf(20.0, 0.15 * nominalSeconds)).toInt().coerceIn(1, 600)
 
     public fun check(
         style: String,
@@ -92,6 +102,16 @@ public object SongPreflight {
                 Finding(
                     Severity.INFO, "lyrics_instrumental",
                     "Instrumental sections without words: ${lyricsReport.instrumentalSections.joinToString { "[$it]" }}",
+                ),
+            )
+        }
+
+        val last = lyricsReport.sections.lastOrNull()
+        if (last != null && !ENDING_TAG.matches(last.tag)) {
+            findings.add(
+                Finding(
+                    Severity.INFO, "lyrics_ending",
+                    "The lyrics end with [${last.tag}]. An [Outro] section (with matching bars in the ABC) gives the model an ending to play; without one it may repeat the last sections until the length cap.",
                 ),
             )
         }

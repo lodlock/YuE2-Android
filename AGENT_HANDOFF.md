@@ -1,0 +1,318 @@
+# Agent handoff
+
+## Current state: milestone 4 (Hexagon NPU): build 16 run on the phone; build 17+ fixes need a phone run
+
+- **Owner decision (15 Dec 2026):** "option 1": the public APK ships the Hexagon-built DSP
+  libraries; distribution clearance is a separate row, still **pending** (ROADMAP, NOTICE).
+- **Build:** `yue2-runtime/build.gradle.kts` passes `-DYUE2_HEXAGON_SDK` from env
+  `HEXAGON_SDK_ROOT` (or Gradle property `yue2.hexagonSdk`). With it, CMakeLists turns on
+  `GGML_HEXAGON` (with `PREBUILT_LIB_DIR=android_aarch64` and `HEXAGON_TOOLS_ROOT` read from
+  `hexagon_sdk.json`), builds the `htp-v73/v75/v79/v81` ExternalProjects as dependencies of
+  `libyue2engine.so`, and copies `libggml-htp-v*.so` next to it so AGP packages them. Without the
+  SDK the build is CPU only, as before.
+- **SDK source:** `/opt/hexagon/6.7.0.0` (SDK 6.7.0.1, Hexagon Tools 21.0.04) from
+  `ghcr.io/snapdragon-toolchain/arm64-android:v0.8`, digest
+  `sha256:e39e5e9c0957550a92c0de756b7556d81196c7c7f7328ed80de252bfb4878adf` (10.0 GB image).
+  CI pulls it, copies only that folder out, deletes the image, and caches the folder
+  (`actions/cache@v6`, key by digest). A CI step fails the build unless the four skels are in the APK.
+- **Device choice:** `EngineOptions.device` (`ComputeDevice` AUTO / NPU / CPU) goes to the JNI.
+  `select_device` lists the ggml devices, then for AUTO and NPU opens a trial HTP0 session
+  (yue2.cpp's `backend_init` would `exit(1)` on a failing device). NPU fails the job at stage
+  `device` with the reason. AUTO falls back to CPU with `[Engine] FALLBACK: ...`. The result JSON
+  has `"device"`. The service sets `GGML_HEXAGON_LIBHTP_DIR` and `ADSP_LIBRARY_PATH` to
+  `nativeLibraryDir`, and the app uses `jniLibs.useLegacyPackaging = true` so that folder holds
+  real files. The runtime manifest declares `libcdsprpc.so` (optional) as a native library.
+- **Placement report:** `yue2_placement.h` is appended to the build copy of `backend.h`. It wraps
+  `backend_sched_new` (records the stage label from `backend_init`) and
+  `ggml_backend_sched_alloc_graph`, and prints one line per stage and graph shape:
+  `[Placement] LM: 1057 nodes, 1 splits; CPU=691; mul_mat CPU=183/183`. Core `EngineTimings`
+  parses these (largest graph per stage), the summary shows matmul share off the CPU per stage,
+  and the client logs `engine.placement`, `engine.fallback` and `engine.device` (including
+  `ggml-hex:` lines).
+- **UI:** Device spinner in section 4 (saved in prefs); the speed test uses it; the result says
+  which device ran.
+
+### M4 verified results (cloud container, not the phone)
+
+- Source tests: 63 pass (core 52, runtime 11). New: placement parsing, fallback recording.
+- Native build with the SDK: pass. APK (debug) contains `libyue2engine.so` 29.7 MB,
+  `libggml-htp-v73.so` 1,884,104 B, `-v75` 1,888,520 B, `-v79` 1,876,424 B, `-v81` 1,900,680 B;
+  native libraries stored compressed (legacy packaging).
+- Host x86 run (CPU build, same JNI and patched sources, sample, 5 s, 4 steps, 2 threads, device
+  auto): `device mode auto; devices: CPU`, then `FALLBACK: NPU unavailable (this build has no
+  Hexagon NPU backend)`; placement lines `LM: 1057 nodes ... mul_mat CPU=183/183`,
+  `NAR: 1163 nodes ... CPU=200/200`, `VAE: 495 nodes ... CPU=6/6`; result ok, `"device":"CPU"`,
+  5.0 s of audio.
+- CI run #11: SDK extracted from the image (3.3 GB, unpacked as root, then cached), Gradle build
+  4 min 23 s, APK contains `libggml-htp-v73/v75/v79/v81.so` and `libyue2engine.so` (29.7 MB).
+  Run #10 failed: `docker cp` could not create the read-only folders as the runner user.
+- Not verified: anything on the DSP. No HTP session has been opened on a phone yet.
+
+### Physical evidence: first NPU run (build 11, session 20261215-021043-c052)
+
+NPU-only quick speed test (sample, 5 s, 8 steps, Q5_K_M, 8 CPU threads). HTP0 session opened on
+cdsp (v81, DMA64, hwinfo: 10 threads, 8 HVX, 1 HMX, 8 MB VTCM), skel loaded by absolute path from
+`nativeLibraryDir`, vmem 3,347,095,552, power mode burst. Result ok, `"device":"HTP0"`, the owner
+played the audio.
+
+| Stage | Placement | NPU (build 11) | CPU 8 threads (build 8) |
+|---|---|---|---|
+| LM load | 1,542.4 MB weights + 224 MB KV in HTP0 buffers | 2.5 s | n/a |
+| LM prefill | 126/127 matmuls on HTP0 (1 on CPU) | 589 tokens/s | 47.8 tokens/s |
+| LM decode | same | 29.2 ms/token | 61 ms/token |
+| NAR | 144/144 matmuls, all 658 ops on HTP0 | 120 ms/step (first step 466 ms) | 5.6 s/step |
+| VAE | 6/6 matmuls on HTP0; 91 ops on CPU (ADD, MUL, SIN, COL2IM_1D), 135 splits | 1.56 s | not split out |
+| Total | | **11.2 s** | 67.1 s |
+
+Engine peak RSS 1,238 MB (CPU run: 3,242 MB): the weights live in FastRPC shared buffers, which
+RSS does not fully count, so RSS is not the memory footprint on the NPU path. Thermal "none".
+
+### Physical evidence: owner's song on the NPU (build 11, same session, Q8_0)
+
+Q8_0 backbone downloaded in the app (3,810,232,064 B, SHA-256 verified, 13.0 MB/s over 4
+connections). Owner's song (3,731 prompt tokens), NPU only, 8 threads, 32 steps.
+
+| Run | Total | Prefill | Decode | NAR | VAE | Thermal |
+|---|---|---|---|---|---|---|
+| 30 s (Q8_0) | **85.2 s** (CPU build 7, Q5: 3,982 s) | 2.0 s (1,839 tok/s) | 48.9 ms/token | 27.1 s: 693 frames 600 ms/step, 57 frames 248 ms/step | 9.2 s (2 tiles) | none, ends "light" |
+| Full 167 s (Q8_0) | **503.7 s** (8.4 min; 3.02 s per audio second) | 1.9 s | 232.5 s for 4,175 tokens (55.7 ms/token) | 168.8 s: 2,229 frames 2.84 s/step, 1,946 frames 2.43 s/step | 90.1 s (9 tiles, CPU 4+ cores busy) | none → light → moderate (~90 s) → severe (~300 s); battery 31 → 42 °C while charging; CPU clocks down to 787–1,113 MHz |
+
+Placement: LM 112/113 matmuls on HTP0 (one matmul on CPU every token), NAR 116/116, VAE 6/6 with
+ADD/MUL/SIN/COL2IM_1D on CPU (135–153 splits). Owner reference: geode, fp16, 4 min of song in
+14 min (3.5 s per audio second); different precision and length, not a like-for-like comparison.
+
+Observations: (1) VAE is 18% of the full run and slows under heat because its non-matmul ops run
+on the throttled CPU. (2) NAR steps drifted +10–17% within each chunk as heat rose. (3) Between NAR
+chunks yue2.cpp reloads the LM for 4.4 s (load, prefix, unload). (4) Q8_0 LM 2,195 MB + KV 896 MB
+= 3.09 GB of the 3.35 GB DSP window: a longer song at Q8_0 would not fit (Q5_K_M has ~0.65 GB
+more room). (5) The phone was charging, which adds heat.
+
+### Build 15 (`ef000a9`, CI run #15): NPU fixes
+
+- `third_party/patches/ggml-hexagon-sin.patch` (ours, MIT): `HTP_OP_SIN` in ggml-hexagon (f32,
+  `hvx_vec_sincos_f32`). CMake copies ggml to `<build>/ggml-patched`, applies the patch
+  (`patch -p1 --forward --batch`, FATAL on failure; stamp = ggml rev + patch SHA-256s). The
+  submodule stays clean. After changing ggml paths, delete `yue2-runtime/.cxx` (stale htp
+  ExternalProject cache).
+- NPU power mode: `EngineOptions.powerMode` (`NpuPowerMode` BURST / SUSTAINED / BALANCED, wire =
+  ggml-hexagon names) → service sets `GGML_HEXAGON_POWER_MODE` before the job. App: "NPU power"
+  spinner, heat dialog for songs > 90 s on Burst while charging (`generate.heat_warning`).
+- Memory pre-flight: `NpuMemoryCheck` (window 3,192 MiB, margin 64 MB, LM size table by file
+  bytes, KV doubled under guidance). Client refuses a job that does not fit at stage `preflight`
+  with the longest fitting duration; `engine.preflight` log line.
+- `[Placement] <stage>: CPU mul_mat ...` names each CPU matmul with `npu_supports` (only for
+  mixed-backend graphs).
+
+### Physical evidence: build 16 (owner, OnePlus 15)
+
+- Speed test (Q5_K_M, NPU, Burst): 10.5 s total (build 11: 11.2 s); VAE 0.99 s (1.56 s); VAE
+  77 splits, CPU ops ADDx14, COL2IM_1Dx6, MULx28 (SIN gone).
+- Owner song, Q8_0, 167 s, Sustained, not charging: 535 s total; 69 ms/token; NAR 187 s; VAE
+  45.5 s (build 11: 90 s); thermal moderate, 37.2 °C (build 11 on Burst while charging: severe,
+  42 °C). Pre-flight estimate matched (KV 896 MB).
+- The LM's CPU matmul was named: `lm_head.weight (view)` q8_0 [2048, 32769], `npu_supports=no`.
+- Owner listening: no hiss. After the song the model repeats the last couple of sections and the
+  audio stops abruptly; the result says `truncated: true` (4,175 frames = the 167 s cap; score
+  nominal 162.6 s; "Use score length" then set nominal + 4 s).
+
+### Build 17+ (`592772d`, `6eb7fe2`, this commit): not yet on the phone
+
+- `yue2-lm-head-window.patch` (patch to the build copy of yue2.cpp `src/qwen3-lm.h`, ours, MIT):
+  when the model does not write its own score (`cot` off, or ABC supplied), load only the 32,769
+  music rows (151852..184621, MUSIC_END included) of `lm_head.weight` as a tensor of their own →
+  the matmul can run on HTP0, and 243 MB (Q5_K_M) / ~315 MB (Q8_0) less weight. Host: identical
+  tokens, bit-identical MP3. JNI sets `yue2_lm_head_window_*` (`yue2_hooks.h`) per job.
+- `yue2-vae-row-split.patch` (`src/vae.h`): on NPU jobs only (`yue2_vae_row_split`), long snake
+  and bias broadcasts are computed as [T/k, k, C] so they fit VTCM. CPU builds keep the fused
+  form: host bit-identical.
+- FLAC (`6eb7fe2`): `yue2-core/.../audio/Flac.kt`, our encoder written from RFC 9639 (fixed
+  predictors 0–4, partitioned Rice, stereo decorrelation, CRC-8/16, MD5). `flac16`/`flac24` ask
+  yue2.cpp for wav16/wav24; the engine service converts block by block (memory constant; host:
+  180 s in 1.5 s, under a 64 MB heap), deletes the WAV, logs `[FLAC] ...` (`engine.flac`). Failure
+  keeps the WAV and sets `flac_error`. Verified: round trip through a test decoder (CRC + MD5
+  checked) and ffmpeg decodes 16- and 24-bit files bit-identically to the source WAV.
+- Song ending: yue2.cpp's `duration` is a cap (upstream default 360 s); the model ends a song with
+  MUSIC_END. Changes: "Use score length" = nominal + max(20 s, 15 %) (`SongPreflight
+  .lengthCapForScore`; 162.6 s → 188 s); a cut song (`truncated`) gets a raised-cosine fade over
+  min(3 s, length/4) in the JNI before writing (`yue2_ending.h`; `[Ending]` line, `faded_s` in
+  the result); a song check finding `lyrics_ending` when the last lyrics section is not an
+  outro/ending. Host: 5 s job → `faded_s` 1.25, tail −52 dBFS. Why the model repeats rather than
+  ends is not established; the owner offered the MP3 (their choice; never commit it).
+
+### Status rows (M4)
+
+| Row | State |
+|---|---|
+| Source tests | pass (67, this commit, cloud JDK 21) |
+| Native build | pass (local, NDK 30 + Hexagon SDK 6.7.0.1, patched ggml + yue2 src patches) |
+| APK build/signature | build 16 pass (CI run #16); this commit built locally, CI not yet checked |
+| Installed app | build 16 installed on OnePlus 15 |
+| Physical inference on NPU | pass (build 16): speed test 10.5 s; owner song 167 s at Q8_0 in 535 s on HTP0 except the LM head matmul (fixed in 17+, unverified); listening: no hiss, ending repeats then cuts |
+| Resource acceptance | not met yet: Sustained keeps thermal at moderate on 167 s; 6 min at Q8_0/fp16 does not fit one DSP session |
+| Distribution clearance (DSP libraries) | **pending** |
+| Integration acceptance (LODNARB) | not started |
+
+## Milestone 3 record (engine on CPU)
+
+- **Branch:** `claude/vibrant-clarke-k5bcr7`. M3 commits: `c88fa88` (engine build, engine process,
+  core engine/model code) and the app commit after it (model install, Generate UI).
+- **Engine:** `third_party/yue2.cpp` is a git submodule pinned at `1c5453a75dc8a52176dcb4dba21e5398bdd5e142`
+  (MIT, 14 Dec 2026). Its `ggml` submodule is at `9b044a1dabb929ba14444fab3fdff5ddebe067ee`. It is
+  compiled unmodified: CPU backend only, Release `-O3`, `armv8.2-a+dotprod+fp16+i8mm`, static, no
+  OpenMP, into `libyue2engine.so` (23.4 MB unstripped in the debug APK). It needs only liblog,
+  libandroid, libm, libdl and libc.
+- **JNI** (`yue2-runtime/src/main/cpp/yue2_engine_jni.cpp`): it captures stderr through a pipe and
+  forwards it line by line, supports cancel, and returns result JSON. It writes `song.mp3|wav`,
+  `song.abc` (the score) and `song.json` (upstream's replay request) under `files/outputs/<time>/`.
+- **Process model:** `Yue2EngineService` runs in `:yue2engine` and talks over a Messenger.
+  `Yue2EngineClient` logs every step: `engine.request` (sizes and hashes only), `engine.bind`,
+  `engine.line` (redacted), `engine.stage`, `engine.problem`, `engine.result` and `engine.died`.
+  The engine process ends itself after each job. `LabApp` does nothing in the engine process.
+- **Models:** `ModelManifest` pins `Serveurperso/YuE2-GGUF` at revision
+  `e630f2b8f6aedf8254c3186438633c1b5eeaf80a` (sizes and SHA-256 in the file; weights CC BY-NC 4.0).
+  `ModelInstaller` downloads only when the user asks. It resumes with HTTP Range, verifies SHA-256
+  before accepting a file, imports through SAF by size and hash, and invalidates a file if it
+  changes. Hugging Face redirects downloads to `us.aws.cdn.hf.co`.
+- **App:** section 3 Models (download, verify, delete, import, cancel, free space) and section 4
+  Generate (backbone, duration, flow steps, mp3/wav16, score-length button, memory estimate,
+  progress, cancel, play, share audio and score). A foreground keep-alive service (`dataSync`, or
+  `mediaProcessing` on API 35+) plus a partial wake lock run while a job runs, and the screen is
+  kept on while the app is visible.
+
+### M3 verified results (cloud container)
+
+| Check | Result |
+|---|---|
+| `./gradlew test` | 61 tests, 0 failures (build 8): yue2-core 50, yue2-runtime 11. The runtime tests include a local HTTP server checking Range resume, hash rejection, marker invalidation and import rejection |
+| Native build (NDK 30, arm64) | `libyue2engine.so` builds, exports the 3 JNI symbols; `.cxx/Release` uses `-O3` and the i8mm march |
+| APK | `:app:assembleDebug` OK; the merged manifest has `Yue2EngineService` with `process=":yue2engine"`; both native libraries are in `lib/arm64-v8a` |
+| CI | run #5 (`c88fa88`) passed with submodules |
+| Host engine run (x86-64 container, 4 cores, so yue2.cpp used 2 threads) | The same `yue2_engine_jni.cpp` was built for Linux with the JDK's JNI and called from a Java harness that used `yue2-core`'s `EngineRequest` (sample song, `cot=full` with ABC, 10 s, 8 steps, Q5_K_M + VAE F32, both SHA-256 verified against the manifest). Result `ok`: a 10.0 s, 48 kHz stereo MP3 (128 kbps), mean -14.1 dB; the spectrogram shows structured music, but nobody has listened to it. Timings: LM load 1.2 s, prefill 2.6 s, semantic 33 s (133 ms/token), NAR 4.9 s/step, VAE 10.8 s, 86 s in total. KV 224 MB at max_seq 2048. Peak RSS 3.27 GB (includes the JVM and mapped model pages). Cancel at 15 s stopped at AR step 88 with `{"ok":false,"stage":"cancelled"}`. Every line parsed to the expected stage. This was not run on Android. |
+| On the phone | **Run 1 done** (build 7, see below): owner's own song, 30 s, 32 steps, Q5_K_M, CPU 4 threads: generated and played. |
+
+### Physical evidence: first generation on the OnePlus 15 (build 7, session 20261214-230212-6cf1)
+
+| Item | Result |
+|---|---|
+| Downloads | Q5_K_M: 2,622,936,832 bytes in 1,203 s (2.2 MB/s, one connection), SHA-256 verified in 2.0 s. VAE: 530 MB in 14.7 s (36 MB/s), verified in 0.34 s. Both were redirected to `us.aws.cdn.hf.co`. |
+| Request | The owner's song (style 571, lyrics 2,088, ABC 3,715 chars), `cot=full` with its own ABC, 30 s, 32 steps, mp3, max_seq 5120 (KV 560 MB) |
+| LM | Load 1.5 s. Prompt prefill: 3,731 tokens in 198 s (18.8 tokens/s). Semantic: 750 tokens at 204 ms/token |
+| NAR | Chunk 1: 693 frames, 32 steps in 3,272 s (88 s per step, rising to 112 s). Chunk 2: 57 frames, 286 s (8.9 s per step). The LM was reloaded in between (3.1 s). Total 3,559 s = **89% of the run** |
+| VAE | 2 tiles, 59.8 s |
+| Total | **3,982 s (66 min) for 30.0 s of audio**; MP3 480,000 bytes, played. Result `ok`, `truncated: true`, `score_generated: false` |
+| Diagnostics | Every stage was logged and parsed; no song text in the log |
+
+Not measured in that run: memory use, thermal state, core clocks. Build 8 samples these every 30 s.
+
+Owner's listening check (15 Dec 2026): the 30 s from their own lyrics and ABC followed **the proper
+melody and chords**. This is the owner's own judgement, not a measurement; nobody else has
+listened to the audio.
+
+### Physical evidence: CPU thread comparison (build 8, session 20261215-011459-15b6)
+
+Quick speed test: built-in sample, `cot=full` with ABC, 5 s, 8 steps, Q5_K_M, charging, screen on,
+thermal status "none" throughout, battery 32.9 to 34.1 °C.
+
+| Threads | Total | Prompt (268 tokens) | Token decode | NAR per step | VAE | Busy cores | Peak RSS |
+|---|---|---|---|---|---|---|---|
+| 4 (upstream default) | 112.7 s | 9.8 s (27.3/s) | 63 ms | 10.4 s | 7.6 s | 3.6 to 4.0 | 2,878 MB |
+| 6 | 75.2 s | 7.0 s (38.5/s) | 50 ms | 6.6 s | 4.7 s | 5.2 to 6.0 | 2,882 MB |
+| 8 | **67.1 s** | 5.6 s (47.8/s) | 61 ms | **5.6 s** | 4.3 s | 6.5 to 7.6 | 3,242 MB |
+
+- 8 threads is fastest overall (1.68x faster than upstream's 4), because the NAR dominates.
+  Token decode alone is best at 6 threads. The app default is now 8.
+- Sampled clocks: the 6-core cluster ran at 2,227 to 2,361 MHz (max 3,628) and the 2-core
+  cluster at 883 to 1,632 MHz (max 4,608), with thermal status "none". Under sustained all-core
+  load the phone keeps clocks well below the peak. This is a power policy, not overheating.
+- Estimate for the owner's 30 s run at 8 threads: about 40 min instead of 66. CPU alone will not
+  get close to real time. That makes M4 (NPU/GPU) necessary.
+
+
+## Milestone 1 record
+
+- **Branch:** `claude/vibrant-clarke-k5bcr7` (default branch `main` is the untouched initial commit).
+- **Work:** see the commit log on this branch; the milestone-1 commit is the first one after `27173cd`.
+- **Target device:** OnePlus 15 (CPH2749), Android 16 / API 36, SM8850 (Snapdragon 8 Elite Gen 5),
+  Adreno 840, Hexagon v81. Taken from the owner's LODNARB project reference, 14 Dec 2026. Not
+  re-measured here.
+
+### What exists
+
+- `yue2-core`: Kotlin ports of upstream YuE2 `protocol.py` and `skills/yue2-music/scripts/abc_tools.py`
+  (Apache-2.0; attribution in file headers and NOTICE). Lyrics checks, song preflight, a diagnostics
+  model (step START/OK/FAIL events as JSON lines), and an original sample song.
+- `yue2-runtime`: FastRPC capability probe (`dlopen libcdsprpc.so`, `remote_handle_control
+  DSPRPC_GET_DSP_INFO` on CDSP: arch, unsigned PD, HVX, VTCM, HMX). It runs nothing on the DSP.
+  Also a device report and a diagnostics store (`files/diagnostics/session-*.jsonl`, flushed per
+  line; previous-session unfinished-step detection; crash handler; zip/clipboard/Downloads export).
+- Identity (owner decision, 15 Dec 2026): application id `com.postcog.yue2`; Kotlin packages
+  `com.postcog.yue2.core`, `com.postcog.yue2.runtime`, `com.postcog.yue2.lab`. The first APK the
+  owner installed (build 0, `io.github.lodlock.yue2.lab`) is a different app and can be uninstalled.
+- `app` (YuE2 Lab): device check, song input (style, lyrics, ABC, mode, seed), check song, strip
+  chords, prompt preview, file open, diagnostics export.
+- CI: `.github/workflows/android.yml` builds, runs tests, uploads artifacts and publishes the
+  `dev-latest` pre-release (`yue2-lab.apk`).
+
+### Verified results (cloud container, not the phone)
+
+| Check | Result |
+|---|---|
+| `./gradlew test` | 42 tests, 0 failures: yue2-core 38 (including upstream parity over 450 fixtures, 177 valid, with identical verdicts, error texts, reports and chord-stripped output), yue2-runtime 4 |
+| Native build | `libyue2probe.so` arm64-v8a, exports both JNI symbols, needs only libdl/liblog/libm/libc |
+| APK | `:app:assembleDebug` OK; minSdk 28, targetSdk 36; `uses-native-library libcdsprpc.so` present; signed with the dev key |
+| Upstream accepts the sample ABC | yes (upstream `abc_tools.parse`: 8 bars, 240/11 s) |
+| CI on GitHub | run #2 (`f2e0589`): all steps passed; `dev-latest` pre-release holds `yue2-lab.apk` (7,023,715 bytes, `com.postcog.yue2`, versionCode 3, dev-key signature SHA-256 `b5970d79…c93b`), checked by downloading the asset through the API. Run #1 (`eb79a21`) was cancelled by the next push. |
+| On the phone | Build 2 (`f2e0589`) installed and run by the owner on the OnePlus 15, session `20261214-212236-772e`; log pasted into the chat. See "Physical evidence" below. |
+
+Nothing here shows NPU execution: the probe only reads capabilities.
+
+### Physical evidence: OnePlus 15, build 2, 14 Dec 2026
+
+The owner ran this on the phone. The values are FastRPC capability answers, not proof that
+anything executed on the NPU.
+
+| Item | Reported |
+|---|---|
+| SoC | `SM8850` (QTI), board `canoe`, soc_id 660, Android 16 / API 36, kernel 6.12.58 |
+| CPU | 8 cores, max 6 x 3628 MHz + 2 x 4608 MHz |
+| RAM | 15,111 MB total, **3,794 MB available at probe time**; memoryClass 256 / large 512 MB (Java heap only) |
+| GPU | Vulkan 1.4.0; `libOpenCL.so` present |
+| FastRPC | `libcdsprpc.so` loads from the app (declared via `uses-native-library`) |
+| CDSP answers (rc 0 for all) | ARCH_VER `0x8081` (v81), UNSIGNED_PD 1, HVX_128B 8, VTCM page 8 MiB x 1, DOMAIN_SUPPORT **0**, HMX depth/spatial **0**, async FastRPC 0 |
+| Song preflight | The owner's own song (native ABC with Vocal + Ins melodies and chords, about 163 s, `cot=full`) passed with no errors. Only the content-free summary is in the log. |
+
+Corrections made after this evidence (Y-5):
+- DOMAIN_SUPPORT = 0 does not mean "no cDSP", because the domain answers every other query.
+- HMX = 0 means "not reported", not absent.
+- Empty [Intro]/[Interlude]/[Outro] sections are informational, not warnings.
+
+### Toolchain
+
+JDK 21.0.13 (container) / Temurin 21 (CI); Gradle 9.9.4 (wrapper); AGP 9.5.3 (built-in Kotlin);
+Kotlin 2.4.21; Android platform 36 (+36.1 installed), build-tools 36.0.0/36.1.0, NDK 30.0.16248370,
+CMake 4.1.2; androidx.core 1.17.0; org.json 20261213 (tests only).
+
+### Workspace note
+
+Outside the repository the cloud session used these paths, all of them container-local and
+temporary: the Android SDK at `/opt/android-sdk`, the Gradle cache in `~/.gradle`, and a scratch
+directory for upstream reference clones (YuE, geode for reading only, GenieX, quic/fastrpc,
+yue2.cpp, llama.cpp docs) and the fixture generator script. Nothing was written to the Vesta repository.
+
+## Blocked / needs the owner
+
+1. Distribution clearance for the Hexagon DSP libraries (Qualcomm SDK terms); pending, does not
+   block testing.
+2. A phone run of build 17+ (docs/TESTING.md, "build 17").
+3. Optional: the owner's MP3 of the build 16 song, if they choose to share it, to locate where
+   the repeat starts (never committed).
+
+## Next action
+
+1. Two DSP sessions (`GGML_HEXAGON_NDEV=2`, HTP0 + HTP1): split LM layers and their KV across
+   them so Q8_0 or fp16 reaches ~6 min (the per-session window is the limit: one session holds
+   LM + KV). Update `NpuMemoryCheck` to a per-session check.
+2. Phone run of build 17+: LM placement should show no CPU matmul; VAE CPU ops should drop;
+   FLAC output; `[Ending]` line on a capped song.
+3. Then: BF16 backbone (7.17 GB) in the manifest with its hash; OpenCL GPU backend comparison;
+   ADPF hint experiment.

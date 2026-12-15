@@ -33,7 +33,8 @@ clearance and integration acceptance are different things.
 | M2 ABC import | not started | | | | |
 | M3 engine on CPU | pass (61 tests) | pass (yue2.cpp CPU, NDK 30, thread patch) | pass (CI) | build 7 and 8 installed | 30 s generated and played (66 min, 4 threads); speed test 67 s at 8 threads |
 | M4 NPU | pass (63 tests); host CPU run checks fallback + placement | pass (ggml-hexagon + HTP v73–v81 skels, Hexagon SDK 6.7.0.1) | pass (CI run #11) | build 11 installed | speed test on HTP0: 11.2 s vs 67 s on CPU; LM 126/127, NAR 144/144, VAE 6/6 matmuls on the NPU |
-| M4 fixes (build 15) | pass (69 tests) | pass (local, patched ggml with NPU sine) | pass (CI run #15, `ef000a9`) | not yet | not yet run: VAE sine on NPU, power mode, memory pre-flight, CPU matmul named |
+| M4 fixes (build 15/16) | pass (69 tests) | pass (local, patched ggml with NPU sine) | pass (CI run #15 `ef000a9`, #16 `e975c9d`) | build 16 installed | speed test 10.5 s; 167 s Q8_0 song in 535 s (Sustained, moderate heat); LM head matmul still on CPU; ending repeats then cuts (Y-23) |
+| M4 build 17+ (head window, VAE split, FLAC, ending fade) | pass (67 core tests) | pass (local) | local pass; CI not yet checked | not yet | not yet run |
 | M5 | not started | | | | |
 
 Distribution clearance of the Hexagon DSP libraries in the APK: **pending** (see docs/ROADMAP.md).
