@@ -360,7 +360,7 @@ class EngineSections(
         val uri = FileProvider.getUriForFile(a, "${a.packageName}.files", f)
         diag.info("share_output", "sharing output", mapOf("file" to f.name, "bytes" to f.length()))
         a.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
-            type = when (f.extension) { "mp3" -> "audio/mpeg"; "wav" -> "audio/wav"; else -> "text/plain" }
+            type = when (f.extension) { "mp3" -> "audio/mpeg"; "wav" -> "audio/wav"; "flac" -> "audio/flac"; else -> "text/plain" }
             putExtra(Intent.EXTRA_STREAM, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }, f.name))
@@ -377,7 +377,7 @@ class EngineSections(
     }
 
     private companion object {
-        val FORMATS = listOf("mp3", "wav16")
+        val FORMATS = listOf("mp3", "wav16", "flac16", "flac24")
         val THREADS = listOf(0, 4, 6, 8)
         /** Songs this long or longer get the charging-heat warning on Burst. */
         const val LONG_SONG_S = 90.0

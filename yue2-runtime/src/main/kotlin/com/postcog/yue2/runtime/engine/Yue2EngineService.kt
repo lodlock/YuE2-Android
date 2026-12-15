@@ -11,6 +11,9 @@ import android.os.Messenger
 import android.os.Process
 import android.os.RemoteException
 import android.util.Log
+import com.postcog.yue2.core.audio.FlacEncoder
+import org.json.JSONObject
+import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -61,6 +64,8 @@ public class Yue2EngineService : Service() {
                 ) { line -> send(reply, EngineProtocol.MSG_LINE, EngineProtocol.KEY_LINE, String(line, Charsets.UTF_8)) }
             } catch (t: Throwable) {
                 """{"ok":false,"stage":"service","error":${quote("${t.javaClass.simpleName}: ${t.message}")}}"""
+            }.let { r ->
+                if (data.getBoolean(EngineProtocol.KEY_FLAC)) toFlac(r) { line -> send(reply, EngineProtocol.MSG_LINE, EngineProtocol.KEY_LINE, line) } else r
             }
             send(reply, EngineProtocol.MSG_RESULT, EngineProtocol.KEY_RESULT, result)
             busy.set(false)
@@ -82,6 +87,32 @@ public class Yue2EngineService : Service() {
             android.system.Os.setenv("GGML_HEXAGON_POWER_MODE", powerMode ?: "burst", true)
         } catch (e: Exception) {
             Log.w(TAG, "setenv failed: ${e.message}")
+        }
+    }
+
+    /**
+     * Lossless WAV-to-FLAC step for flac16/flac24 jobs, on the engine's worker thread. On success
+     * the result's "audio" points at the .flac and the WAV is deleted. On failure the WAV is kept,
+     * the result says so in "flac_error", and a [FLAC] line names the reason: never a silent
+     * format change.
+     */
+    private fun toFlac(result: String, line: (String) -> Unit): String {
+        val o = try { JSONObject(result) } catch (_: Exception) { return result }
+        val wav = o.optString("audio", "").takeIf { o.optBoolean("ok") && it.endsWith(".wav") }?.let(::File) ?: return result
+        val t0 = System.nanoTime()
+        return try {
+            val wavBytes = wav.length()
+            val flac = FlacEncoder.convertWav(wav, deleteWav = true)
+            val ms = (System.nanoTime() - t0) / 1_000_000
+            line("[FLAC] wrote ${flac.name}: ${flac.length()} B from $wavBytes B WAV " +
+                "(${"%.1f".format(100.0 * flac.length() / wavBytes.coerceAtLeast(1))}%) in $ms ms")
+            o.put("audio", flac.absolutePath)
+            o.put("flac", JSONObject().put("wav_bytes", wavBytes).put("flac_bytes", flac.length()).put("ms", ms))
+            o.toString()
+        } catch (t: Throwable) {
+            line("[FLAC] FAILED, keeping the WAV: ${t.javaClass.simpleName}: ${t.message}")
+            o.put("flac_error", "${t.javaClass.simpleName}: ${t.message}")
+            o.toString()
         }
     }
 
@@ -132,6 +163,7 @@ internal object EngineProtocol {
     const val KEY_THREADS = "cpu_threads"
     const val KEY_DEVICE = "device"
     const val KEY_POWER_MODE = "power_mode"
+    const val KEY_FLAC = "flac"
     const val KEY_LINE = "line"
     const val KEY_RESULT = "result"
 }

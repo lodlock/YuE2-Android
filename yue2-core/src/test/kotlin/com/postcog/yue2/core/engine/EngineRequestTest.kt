@@ -43,6 +43,16 @@ class EngineRequestTest {
         assertEquals(0, EngineRequest.maxSeq(supplied, EngineOptions(600.0)) % 1024)
     }
 
+    @Test fun flacJobsAskTheEngineForWav() {
+        val r = SongRequest("s", "l", Cot.OFF)
+        for ((fmt, wire) in listOf("flac16" to "wav16", "flac24" to "wav24", "mp3" to "mp3", "wav16" to "wav16")) {
+            val o = EngineOptions(10.0, outputFormat = fmt)
+            assertEquals(wire, JSONObject(EngineRequest.toJson(r, o)).getString("output_format"))
+            assertEquals(fmt.startsWith("flac"), EngineRequest.flacOutput(o))
+        }
+        assertFailsWith<IllegalArgumentException> { EngineOptions(10.0, outputFormat = "flac32") }
+    }
+
     @Test fun optionsAreValidated() {
         assertFailsWith<IllegalArgumentException> { EngineOptions(0.0) }
         assertFailsWith<IllegalArgumentException> { EngineOptions(10.0, steps = 0) }
