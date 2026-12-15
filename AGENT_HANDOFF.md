@@ -31,12 +31,27 @@
 
 | Check | Result |
 |---|---|
-| `./gradlew test` | 57 tests, 0 failures: yue2-core 48, yue2-runtime 9. The runtime tests include a local HTTP server checking Range resume, hash rejection, marker invalidation and import rejection |
+| `./gradlew test` | 61 tests, 0 failures (build 8): yue2-core 50, yue2-runtime 11. The runtime tests include a local HTTP server checking Range resume, hash rejection, marker invalidation and import rejection |
 | Native build (NDK 30, arm64) | `libyue2engine.so` builds, exports the 3 JNI symbols; `.cxx/Release` uses `-O3` and the i8mm march |
 | APK | `:app:assembleDebug` OK; the merged manifest has `Yue2EngineService` with `process=":yue2engine"`; both native libraries are in `lib/arm64-v8a` |
 | CI | run #5 (`c88fa88`) passed with submodules |
 | Host engine run (x86-64 container, 4 cores, so yue2.cpp used 2 threads) | The same `yue2_engine_jni.cpp` was built for Linux with the JDK's JNI and called from a Java harness that used `yue2-core`'s `EngineRequest` (sample song, `cot=full` with ABC, 10 s, 8 steps, Q5_K_M + VAE F32, both SHA-256 verified against the manifest). Result `ok`: a 10.0 s, 48 kHz stereo MP3 (128 kbps), mean -14.1 dB; the spectrogram shows structured music, but nobody has listened to it. Timings: LM load 1.2 s, prefill 2.6 s, semantic 33 s (133 ms/token), NAR 4.9 s/step, VAE 10.8 s, 86 s in total. KV 224 MB at max_seq 2048. Peak RSS 3.27 GB (includes the JVM and mapped model pages). Cancel at 15 s stopped at AR step 88 with `{"ok":false,"stage":"cancelled"}`. Every line parsed to the expected stage. This was not run on Android. |
-| On the phone | **not yet run** |
+| On the phone | **Run 1 done** (build 7, see below): owner's own song, 30 s, 32 steps, Q5_K_M, CPU 4 threads: generated and played. |
+
+### Physical evidence: first generation on the OnePlus 15 (build 7, session 20261214-230212-6cf1)
+
+| Item | Result |
+|---|---|
+| Downloads | Q5_K_M: 2,622,936,832 bytes in 1,203 s (2.2 MB/s, one connection), SHA-256 verified in 2.0 s. VAE: 530 MB in 14.7 s (36 MB/s), verified in 0.34 s. Both were redirected to `us.aws.cdn.hf.co`. |
+| Request | The owner's song (style 571, lyrics 2,088, ABC 3,715 chars), `cot=full` with its own ABC, 30 s, 32 steps, mp3, max_seq 5120 (KV 560 MB) |
+| LM | Load 1.5 s. Prompt prefill: 3,731 tokens in 198 s (18.8 tokens/s). Semantic: 750 tokens at 204 ms/token |
+| NAR | Chunk 1: 693 frames, 32 steps in 3,272 s (88 s per step, rising to 112 s). Chunk 2: 57 frames, 286 s (8.9 s per step). The LM was reloaded in between (3.1 s). Total 3,559 s = **89% of the run** |
+| VAE | 2 tiles, 59.8 s |
+| Total | **3,982 s (66 min) for 30.0 s of audio**; MP3 480,000 bytes, played. Result `ok`, `truncated: true`, `score_generated: false` |
+| Diagnostics | Every stage was logged and parsed; no song text in the log |
+
+Not measured in that run: memory use, thermal state, core clocks. Build 8 samples these every 30 s.
+
 
 ## Milestone 1 record
 
@@ -111,12 +126,12 @@ yue2.cpp, llama.cpp docs) and the fixture generator script. Nothing was written 
 
 ## Blocked / needs the owner
 
-1. Install the new build, then download Q5_K_M and the VAE (about 3.1 GB, Wi-Fi). Generate the
-   sample song at 30 s and 32 steps, and send the log (see docs/TESTING.md, milestone 3).
+1. Build 8: run the quick speed test at 4, 6 and 8 threads and send the log.
 
 ## Next action
 
-1. Read the phone's M3 log: stage timings, peak memory, any `engine.died`.
-2. Fix whatever the phone shows, then try the owner's song at a short duration.
+1. On build 8, run the quick speed test at 4, 6 and 8 threads. Compare the `engine.timing` and
+   `engine.sample` events (busy cores, clocks, thermal state).
+2. Pick a thread default from that run. Then M4: the NAR stage first, because it is 89% of the time.
 3. M4: build ggml's Hexagon backend with the Snapdragon toolchain image in CI and measure it per
    stage. Never label a run "NPU" unless that stage actually ran on the NPU.

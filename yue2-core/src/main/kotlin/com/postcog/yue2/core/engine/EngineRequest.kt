@@ -14,11 +14,14 @@ public data class EngineOptions(
     val steps: Int = 32,
     /** "mp3", "wav16", "wav24" or "wav32". */
     val outputFormat: String = "mp3",
+    /** CPU threads for the engine; 0 keeps yue2.cpp's own choice (half the cores). */
+    val cpuThreads: Int = 0,
 ) {
     init {
         require(durationSeconds > 0 && durationSeconds <= 600) { "duration must be in (0, 600] seconds" }
         require(steps in 1..200) { "steps must be in 1..200" }
         require(outputFormat in setOf("mp3", "wav16", "wav24", "wav32")) { "unknown output format" }
+        require(cpuThreads in 0..32) { "cpu threads must be in 0..32" }
     }
 }
 

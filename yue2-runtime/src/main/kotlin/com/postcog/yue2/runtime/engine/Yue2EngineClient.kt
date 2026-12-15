@@ -17,6 +17,7 @@ import com.postcog.yue2.core.engine.EngineProgress
 import com.postcog.yue2.core.engine.EngineProgressParser
 import com.postcog.yue2.core.engine.EngineRequest
 import com.postcog.yue2.core.engine.EngineStage
+import com.postcog.yue2.core.engine.EngineTimings
 import com.postcog.yue2.core.protocol.SongRequest
 import org.json.JSONObject
 import java.io.File
@@ -34,6 +35,9 @@ public data class EngineResult(
     val truncated: Boolean,
     val scoreGenerated: Boolean,
     val raw: String,
+    /** Per-stage timings from the engine's own lines (see [EngineTimings]). */
+    val timings: Map<String, Any?> = emptyMap(),
+    val timingSummary: String = "",
 ) {
     public companion object {
         internal fun parse(json: String): EngineResult {
@@ -79,6 +83,20 @@ public class Yue2EngineClient(private val context: Context, private val diag: Di
     private var listener: EngineListener? = null
     private var lastStage: EngineStage? = null
     private var startedAt = 0L
+    private var timings = EngineTimings()
+    private var monitor = EngineMonitor(context)
+    private val sampler = object : Runnable {
+        override fun run() {
+            if (connection == null) return
+            try {
+                diag.info("engine.sample", lastStage?.label ?: "starting", linkedMapOf<String, Any?>(
+                    "stage" to lastStage?.name, "elapsed_ms" to System.currentTimeMillis() - startedAt) + monitor.sample())
+            } catch (e: Exception) {
+                diag.warn("engine.sample", "sample failed", mapOf("error" to e.toString()))
+            }
+            main.postDelayed(this, SAMPLE_MS)
+        }
+    }
 
     public val running: Boolean get() = connection != null
 
@@ -96,18 +114,22 @@ public class Yue2EngineClient(private val context: Context, private val diag: Di
         outBase.parentFile?.mkdirs()
         this.listener = listener
         lastStage = null
+        timings = EngineTimings()
+        monitor = EngineMonitor(context)
         startedAt = System.currentTimeMillis()
         diag.info("engine.request", "job submitted", linkedMapOf(
             "cot" to request.cot.name.lowercase(), "seed" to request.seed,
             "style_chars" to request.style.length, "lyrics_chars" to request.lyrics.length,
             "abc_chars" to (request.abc?.length ?: 0), "abc_sha256" to request.abc?.let(::sha256),
-            "duration_s" to options.durationSeconds, "steps" to options.steps, "format" to options.outputFormat,
+            "duration_s" to options.durationSeconds, "steps" to options.steps, "format" to options.outputFormat, "cpu_threads" to options.cpuThreads,
             "max_seq" to maxSeq, "kv_mb_est" to EngineRequest.kvMegabytes(maxSeq),
             "model" to model.name, "model_bytes" to model.length(), "vae" to vae.name, "vae_bytes" to vae.length(),
         ))
         val conn = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName, binder: IBinder) {
                 diag.info("engine.bind", "engine process connected")
+                monitor.sample() // primes the CPU counter
+                main.postDelayed(sampler, SAMPLE_MS)
                 val m = Messenger(binder).also { service = it }
                 m.send(Message.obtain(null, EngineProtocol.MSG_GENERATE).apply {
                     replyTo = Messenger(incoming)
@@ -117,6 +139,7 @@ public class Yue2EngineClient(private val context: Context, private val diag: Di
                         putString(EngineProtocol.KEY_VAE, vae.absolutePath)
                         putString(EngineProtocol.KEY_OUT_BASE, outBase.absolutePath)
                         putInt(EngineProtocol.KEY_MAX_SEQ, maxSeq)
+                        putInt(EngineProtocol.KEY_THREADS, options.cpuThreads)
                     }
                 })
             }
@@ -148,6 +171,7 @@ public class Yue2EngineClient(private val context: Context, private val diag: Di
     private fun onLine(raw: String) {
         val line = EngineLineRedactor.redact(raw)
         diag.debug("engine.line", line)
+        timings.add(line)
         listener?.onLine(line)
         val p = EngineProgressParser.parse(line) ?: return
         if (p.stage != lastStage) {
@@ -166,9 +190,13 @@ public class Yue2EngineClient(private val context: Context, private val diag: Di
         finish(EngineResult.died(lastStage?.name?.lowercase() ?: "start"))
     }
 
-    private fun finish(result: EngineResult) {
+    private fun finish(raw: EngineResult) {
         val conn = connection ?: return
+        main.removeCallbacks(sampler)
+        runCatching { diag.info("engine.sample", "final", linkedMapOf<String, Any?>("stage" to lastStage?.name) + monitor.sample()) }
         connection = null
+        val result = raw.copy(timings = timings.toMap(), timingSummary = timings.summary())
+        diag.info("engine.timing", "stage timings", result.timings)
         service = null
         try { context.unbindService(conn) } catch (_: Exception) {}
         val data = linkedMapOf<String, Any?>("ok" to result.ok, "elapsed_ms" to System.currentTimeMillis() - startedAt,
@@ -182,6 +210,7 @@ public class Yue2EngineClient(private val context: Context, private val diag: Di
     }
 
     private companion object {
+        const val SAMPLE_MS = 30_000L
         fun sha256(s: String): String =
             MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
     }
