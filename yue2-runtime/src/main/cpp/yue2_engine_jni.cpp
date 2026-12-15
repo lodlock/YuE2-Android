@@ -228,6 +228,20 @@ static std::string generate(const std::string & request_json,
     fprintf(stderr, "[Engine] yue2.cpp %s, max_seq %d, cot %s, duration %.1f s, steps %d, seeds %lld/%lld\n", YUE2_VERSION,
             max_seq, r.cot.c_str(), r.duration, r.steps, (long long) r.lm_seed, (long long) r.seed);
 
+    // A job that never writes its own score samples only music tokens: load just that window of
+    // the LM head (patch yue2-lm-head-window), which then runs on the NPU and needs less memory.
+    Yue2Cot    cot_mode    = YUE2_COT_OFF;
+    const bool plans_score = yue2_cot_parse(r.cot, &cot_mode) && cot_mode != YUE2_COT_OFF && r.abc.empty();
+    if (plans_score) {
+        yue2_lm_head_window_row0 = 0;
+        yue2_lm_head_window_rows = 0;
+    } else {
+        yue2_phase_rows(YUE2_PHASE_SEMANTIC, &yue2_lm_head_window_row0, &yue2_lm_head_window_rows);
+    }
+    fprintf(stderr, "[Engine] LM head: %s\n", plans_score ? "full (the model writes its own score)" : "music-token window only");
+
+    yue2_vae_row_split = device != "CPU";
+
     ModelStore *       store = store_create(EVICT_STRICT);
     Yue2Pipeline       pipeline;
     Yue2PipelineParams params;

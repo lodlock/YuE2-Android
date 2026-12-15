@@ -11,8 +11,10 @@ import kotlin.math.ceil
  * The semantic stage holds the most at once: the language-model half of the backbone plus its KV
  * cache. Estimates, in MiB as yue2.cpp logs them:
  *  - LM weights: for the manifest's backbones, the size yue2.cpp loads (its docs/ARCHITECTURE.md
- *    table; Q5_K_M 1,542.4 and Q8_0 2,195.1 were also measured on the phone); for any other file,
- *    [LM_SHARE_OF_FILE] of it (the file also holds the NAR half);
+ *    table; Q5_K_M 1,542.4 and Q8_0 2,195.1 were also measured on the phone), less the LM head
+ *    rows the engine leaves out when the model does not write its own score (patch
+ *    yue2-lm-head-window: 32,769 of 184,704 rows kept); for any other file, [LM_SHARE_OF_FILE] of
+ *    it with the full head (the file also holds the NAR half);
  *  - KV cache: [EngineRequest.kvMegabytes] per set times [EngineRequest.kvSets];
  *  - [MARGIN_MB] for the compute buffers (the Q8_0 167 s run fitted with 3,091 MiB of weights
  *    and cache, so they need less than ~100 MiB).
@@ -46,20 +48,25 @@ public object NpuMemoryCheck {
                 (if (kvSets > 1) ", doubled by guidance" else "") + " + $marginMb MB working space)"
     }
 
-    /** AR-half weights yue2.cpp loads, in MiB, by backbone file size (the manifest's three). */
-    private val KNOWN_LM_MB: Map<Long, Int> = mapOf(
-        2_622_936_832L to 1543, // Q5_K_M
-        2_943_331_072L to 1695, // Q6_K
-        3_810_232_064L to 2196, // Q8_0
+    /**
+     * AR-half weights yue2.cpp loads with the full head, and the MiB saved when only the
+     * music-token rows of the head are loaded, by backbone file size (the manifest's three). The
+     * head is q6_K in Q5_K_M and Q6_K (1,680 bytes a row), q8_0 in Q8_0 (2,176 bytes a row).
+     */
+    private val KNOWN_LM_MB: Map<Long, Pair<Int, Int>> = mapOf(
+        2_622_936_832L to (1543 to 243), // Q5_K_M
+        2_943_331_072L to (1695 to 243), // Q6_K
+        3_810_232_064L to (2196 to 315), // Q8_0
     )
 
-    public fun lmMegabytes(modelBytes: Long): Int =
-        KNOWN_LM_MB[modelBytes] ?: ceil(modelBytes / 1048576.0 * LM_SHARE_OF_FILE).toInt()
+    public fun lmMegabytes(modelBytes: Long, fullHead: Boolean = true): Int =
+        KNOWN_LM_MB[modelBytes]?.let { (full, saved) -> if (fullHead) full else full - saved }
+            ?: ceil(modelBytes / 1048576.0 * LM_SHARE_OF_FILE).toInt()
 
     public fun check(request: SongRequest, options: EngineOptions, modelBytes: Long, windowMb: Int = WINDOW_MB): Result {
         val sets = EngineRequest.kvSets(request)
         val kv = EngineRequest.kvMegabytes(EngineRequest.maxSeq(request, options)) * sets
-        return Result(lmMegabytes(modelBytes), kv, sets, MARGIN_MB, windowMb)
+        return Result(lmMegabytes(modelBytes, EngineRequest.plansScore(request)), kv, sets, MARGIN_MB, windowMb)
     }
 
     /**

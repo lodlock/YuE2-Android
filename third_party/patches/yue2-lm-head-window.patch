@@ -1,0 +1,66 @@
+YuE2-Android build-time patch for yue2.cpp (pinned at 1c5453a). MIT, like yue2.cpp.
+Loads only the vocabulary window of the LM head that the job samples from, as a tensor of its own,
+when the engine sets yue2_lm_head_window_rows (yue2_hooks.h): a job with a supplied score (or
+cot=off) only ever samples music tokens, rows 151851..184620 here. A view of a quantized weight
+cannot run on the Hexagon NPU (ggml-hexagon repacks weights), so the full head left one matmul per
+token on the CPU; the window also frees about 255 MB (Q5_K_M) to 331 MB (Q8_0) of NPU memory.
+Applied by yue2-runtime/src/main/cpp/CMakeLists.txt to a copy of src/ in the build folder.
+
+--- a/src/qwen3-lm.h
++++ b/src/qwen3-lm.h
+@@ -84,6 +84,11 @@
+     // Weights (on backend)
+     struct ggml_tensor * embed_tokens;  // [H, V] on GPU
+     struct ggml_tensor * lm_head;       // [H, V], embed_tokens when tie_embeddings
++    // YuE2-Android: when the job never samples outside one vocabulary window, only that window of
++    // the head is loaded, as a tensor of its own: a view of a quantized weight cannot run on the
++    // Hexagon NPU, and the other rows would only take memory. lm_head_rows == 0: the full head.
++    int lm_head_row0 = 0;
++    int lm_head_rows = 0;
+     struct ggml_tensor * final_norm;    // [H]
+     Qwen3Layer           layers[QW3LM_MAX_LAYERS];
+ 
+@@ -350,6 +355,28 @@
+ 
+     m->embed_tokens = gf_load_tensor(&m->wctx, gf, "model.embed_tokens.weight");
+     m->lm_head      = c.tie_embeddings ? m->embed_tokens : gf_load_tensor(&m->wctx, gf, "lm_head.weight");
++    if (!c.tie_embeddings && yue2_lm_head_window_rows > 0) {  // YuE2-Android patch
++        const struct ggml_tensor * full = ggml_get_tensor(gf.meta, "lm_head.weight");
++        const int64_t row0 = yue2_lm_head_window_row0, rows = yue2_lm_head_window_rows;
++        if (row0 < 0 || row0 + rows > full->ne[1]) {
++            fprintf(stderr, "[LM-Head] FATAL: window %lld+%lld outside %lld rows\n", (long long) row0,
++                    (long long) rows, (long long) full->ne[1]);
++            exit(1);
++        }
++        ggml_tensor * win = m->lm_head;  // created with the full shape: shrink it to the window
++        win->ne[1]        = rows;
++        for (int d = 2; d < GGML_MAX_DIMS; d++) {
++            win->nb[d] = win->nb[d - 1] * win->ne[d - 1];
++        }
++        WeightCtx::PendingCopy & pc = m->wctx.pending.back();
++        pc.src    = (const uint8_t *) pc.src + (size_t) row0 * full->nb[1];
++        pc.nbytes = ggml_nbytes(win);
++        m->lm_head_row0 = (int) row0;
++        m->lm_head_rows = (int) rows;
++        fprintf(stderr, "[LM-Head] window rows %lld..%lld of %lld only, %.1f MB (full head %.1f MB)\n",
++                (long long) row0, (long long) (row0 + rows), (long long) full->ne[1],
++                ggml_nbytes(win) / 1048576.0, ggml_nbytes(full) / 1048576.0);
++    }
+     m->final_norm   = gf_load_tensor_f32(&m->wctx, gf, "model.norm.weight");
+ 
+     for (int i = 0; i < c.n_layers; i++) {
+@@ -458,6 +485,14 @@
+ // samples from: the head is the largest matmul of a decode step and the
+ // logits it drops are never read
+ static struct ggml_tensor * qw3lm_head_rows(struct ggml_context * ctx, const Qwen3LM * m, int row0, int rows) {
++    if (m->lm_head_rows > 0) {  // YuE2-Android patch: the head holds only this window
++        if (row0 != m->lm_head_row0 || rows != m->lm_head_rows) {
++            fprintf(stderr, "[LM-Head] FATAL: rows %d+%d requested, only %d+%d loaded\n", row0, rows,
++                    m->lm_head_row0, m->lm_head_rows);
++            exit(1);
++        }
++        return m->lm_head;
++    }
+     return ggml_view_2d(ctx, m->lm_head, m->cfg.hidden_size, rows, m->lm_head->nb[1],
+                         (size_t) row0 * m->lm_head->nb[1]);
+ }

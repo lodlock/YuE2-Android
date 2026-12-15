@@ -1,0 +1,88 @@
+YuE2-Android build-time patch for yue2.cpp (pinned at 1c5453a). MIT, like yue2.cpp.
+Computes the VAE per-channel broadcasts (snake activation, conv bias) over x [T, C] as
+[T/k, k, C] against [1, 1, C] when rows are long. Same values; ggml-hexagon stages whole rows
+in its 8 MB VTCM, so rows of up to a million samples in the late VAE blocks fell back to the CPU
+(14 of 43 snakes on the phone, build 16). Used only on the NPU (yue2_vae_row_split): the CPU
+backend fuses the 2-D snake into one kernel, so CPU jobs keep the original graph bit for bit.
+Applied by yue2-runtime/src/main/cpp/CMakeLists.txt to a copy of src/ in the build folder.
+
+--- a/src/vae.h
++++ b/src/vae.h
+@@ -266,15 +266,54 @@
+ // x: [T, C], exp_a: [1, C], inv_b: [1, C] (pre-computed at load)
+ // Backends pattern-match (mul -> sin -> sqr -> mul -> add) and dispatch
+ // to their fused snake kernel under the hood.
++// YuE2-Android patch: a per-channel broadcast over x [T, C] with a [1, C] parameter is computed
++// as [T/k, k, C] against [1, 1, C] when the rows are long. Same values; the Hexagon NPU stages
++// whole rows in its 8 MB VTCM, so rows of up to a million samples (late VAE blocks) fell back to
++// the CPU. k is the smallest divisor of T that brings a row to 2,048 values or fewer. Only when
++// the engine sets yue2_vae_row_split (an NPU job): the CPU fuses the 2-D form into one kernel.
++static int64_t vae_row_split(const struct ggml_tensor * x) {
++    const int64_t T = x->ne[0];
++    if (!yue2_vae_row_split || T <= 16384 || !ggml_is_contiguous(x) || x->ne[2] != 1 || x->ne[3] != 1) {
++        return 1;
++    }
++    for (int64_t k = (T + 2047) / 2048; k <= T / 64; k++) {
++        if (T % k == 0) {
++            return k;
++        }
++    }
++    return 1;
++}
++
++static struct ggml_tensor * vae_split3(struct ggml_context * ctx, struct ggml_tensor * x, int64_t k) {
++    return k > 1 ? ggml_reshape_3d(ctx, x, x->ne[0] / k, k, x->ne[1]) : x;
++}
++
++static struct ggml_tensor * vae_param3(struct ggml_context * ctx, struct ggml_tensor * p, int64_t k) {
++    return k > 1 ? ggml_reshape_3d(ctx, p, 1, 1, ggml_nelements(p)) : p;
++}
++
+ static struct ggml_tensor * vae_snake(struct ggml_context * ctx,
+                                       struct ggml_tensor *  x,
+                                       struct ggml_tensor *  exp_a,
+                                       struct ggml_tensor *  inv_b) {
+-    struct ggml_tensor * ax = ggml_mul(ctx, x, exp_a);
++    const int64_t        k  = vae_row_split(x);
++    struct ggml_tensor * xs = vae_split3(ctx, x, k);
++    struct ggml_tensor * ax = ggml_mul(ctx, xs, vae_param3(ctx, exp_a, k));
+     struct ggml_tensor * s  = ggml_sin(ctx, ax);
+     struct ggml_tensor * s2 = ggml_sqr(ctx, s);
+-    struct ggml_tensor * d  = ggml_mul(ctx, s2, inv_b);
+-    return ggml_add(ctx, x, d);
++    struct ggml_tensor * d  = ggml_mul(ctx, s2, vae_param3(ctx, inv_b, k));
++    struct ggml_tensor * y  = ggml_add(ctx, xs, d);
++    return k > 1 ? ggml_reshape_2d(ctx, y, x->ne[0], x->ne[1]) : y;
++}
++
++// Per-channel bias add, split the same way (YuE2-Android patch)
++static struct ggml_tensor * vae_add_bias(struct ggml_context * ctx, struct ggml_tensor * y, struct ggml_tensor * b) {
++    const int64_t k = vae_row_split(y);
++    if (k > 1) {
++        struct ggml_tensor * r = ggml_add(ctx, vae_split3(ctx, y, k), vae_param3(ctx, b, k));
++        return ggml_reshape_2d(ctx, r, y->ne[0], y->ne[1]);
++    }
++    return ggml_add(ctx, y, ggml_reshape_2d(ctx, b, 1, b->ne[0]));
+ }
+ 
+ // Conv1d + bias: data [T, IC] -> [T_out, OC]
+@@ -292,8 +331,7 @@
+     y = ggml_reshape_2d(ctx, y, y->ne[0], y->ne[2]);
+     if (b) {
+         // bias [OC] -> [1, OC] for broadcast over OL dimension
+-        struct ggml_tensor * b2d = ggml_reshape_2d(ctx, b, 1, b->ne[0]);
+-        y                        = ggml_add(ctx, y, b2d);
++        y = vae_add_bias(ctx, y, b);
+     }
+     return y;
+ }
+@@ -321,8 +359,7 @@
+ 
+     // Step 4: Add bias
+     if (b) {
+-        struct ggml_tensor * b2d = ggml_reshape_2d(ctx, b, 1, b->ne[0]);
+-        y                        = ggml_add(ctx, y, b2d);
++        y = vae_add_bias(ctx, y, b);
+     }
+     return y;
+ }
