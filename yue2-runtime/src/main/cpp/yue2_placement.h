@@ -11,6 +11,7 @@
 #include <set>
 #include <string>
 #include <tuple>
+#include <vector>
 
 // Stage name per scheduler: each model creates its scheduler right after backend_init(label).
 // Plain inline (not static) so every translation unit shares one map: models load in
@@ -23,6 +24,32 @@ inline std::mutex & yue2_placement_mu() {
 inline std::map<ggml_backend_sched_t, std::string> & yue2_sched_labels() {
     static std::map<ggml_backend_sched_t, std::string> labels;
     return labels;
+}
+
+inline std::string yue2_tensor_shape(const struct ggml_tensor * t) {
+    if (!t) {
+        return "-";
+    }
+    const struct ggml_tensor * base = t->view_src ? t->view_src : t;
+    char buf[192];
+    snprintf(buf, sizeof(buf), "%s %s[%lld,%lld,%lld,%lld]%s buf=%s", t->name[0] ? t->name : "(unnamed)",
+             ggml_type_name(t->type), (long long) t->ne[0], (long long) t->ne[1], (long long) t->ne[2],
+             (long long) t->ne[3], ggml_is_contiguous(t) ? "" : " noncontig",
+             base->buffer ? ggml_backend_buffer_name(base->buffer) : "none");
+    return buf;
+}
+
+// A matrix multiply the scheduler left on the CPU: its tensors (name, type, shape, buffer) and
+// whether the NPU device itself accepts the op. "npu_supports=yes" means the scheduler chose the
+// CPU for another reason (for example where the weight lives); "no" means ggml-hexagon refused it.
+inline std::string yue2_describe_mul_mat(struct ggml_tensor * node) {
+    std::string d = "dst " + yue2_tensor_shape(node) + " | src0 " + yue2_tensor_shape(node->src[0]) + " | src1 " +
+                    yue2_tensor_shape(node->src[1]);
+    ggml_backend_dev_t npu = ggml_backend_dev_by_name("HTP0");
+    if (npu) {
+        d += ggml_backend_dev_supports_op(npu, node) ? " | npu_supports=yes" : " | npu_supports=no";
+    }
+    return d;
 }
 
 inline void yue2_placement_record(ggml_backend_sched_t sched, struct ggml_cgraph * graph) {
@@ -44,6 +71,7 @@ inline void yue2_placement_record(ggml_backend_sched_t sched, struct ggml_cgraph
     std::map<std::string, int> cpu_ops;
     int                        mul_mat_total = 0;
     std::map<std::string, int> mul_mat_per_backend;
+    std::vector<std::string>   cpu_mul_mats;
     for (int i = 0; i < n; i++) {
         struct ggml_tensor * node = ggml_graph_node(graph, i);
         switch (node->op) {
@@ -62,6 +90,9 @@ inline void yue2_placement_record(ggml_backend_sched_t sched, struct ggml_cgraph
         }
         if (b && strcmp(ggml_backend_name(b), "CPU") == 0) {
             cpu_ops[ggml_op_desc(node)]++;
+            if ((node->op == GGML_OP_MUL_MAT || node->op == GGML_OP_MUL_MAT_ID) && cpu_mul_mats.size() < 4) {
+                cpu_mul_mats.push_back(yue2_describe_mul_mat(node));
+            }
         }
     }
     std::string line = "[Placement] " + stage + ": " + std::to_string(n) + " nodes, " + std::to_string(splits) + " splits;";
@@ -80,6 +111,9 @@ inline void yue2_placement_record(ggml_backend_sched_t sched, struct ggml_cgraph
         }
     }
     fprintf(stderr, "%s\n", line.c_str());
+    for (auto & d : cpu_mul_mats) {
+        fprintf(stderr, "[Placement] %s: CPU mul_mat %s\n", stage.c_str(), d.c_str());
+    }
 }
 
 inline bool yue2_sched_alloc_graph(ggml_backend_sched_t sched, struct ggml_cgraph * graph) {

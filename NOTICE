@@ -18,7 +18,9 @@ constants of https://github.com/quic/fastrpc (BSD-3-Clause); no FastRPC code is 
 The music engine (yue2-runtime/src/main/cpp, libyue2engine.so) is built from the pinned git
 submodule third_party/yue2.cpp (https://github.com/ServeurpersoCom/yue2.cpp, commit 1c5453a),
 compiled with small build-time patches applied to a copy of src/backend.h (CPU thread count,
-per-stage placement report; see yue2-runtime/src/main/cpp/CMakeLists.txt and yue2_placement.h).
+per-stage placement report; see yue2-runtime/src/main/cpp/CMakeLists.txt and yue2_placement.h),
+and with ggml built from a patched copy: third_party/patches/ggml-hexagon-sin.patch (ours, MIT)
+adds a sine operation to ggml-hexagon. The submodule itself is not modified.
 Its components and licences, each with its licence text in that tree:
 - yue2.cpp, including its mp3 encoder (mp3/): MIT, Copyright (c) 2023-2026 The yue2.cpp authors
 - ggml (third_party/yue2.cpp/ggml): MIT, Copyright (c) 2023-2026 The ggml authors

@@ -47,7 +47,38 @@ else()
     set(GGML_HEXAGON OFF CACHE BOOL "" FORCE)
     message(STATUS "YuE2: Hexagon NPU backend OFF (no YUE2_HEXAGON_SDK)")
 endif()
-add_subdirectory("${YUE2_DIR}/ggml" ggml)
+# ggml is built from a patched copy in the build folder so the submodule stays pristine. The patches
+# (ours, MIT, in third_party/patches) are listed here in order; the copy is redone only when the
+# submodule commit or a patch changes, and a patch that no longer applies stops the build.
+set(YUE2_GGML_PATCHES
+    "${YUE2_DIR}/../patches/ggml-hexagon-sin.patch")
+set(YUE2_GGML_DIR "${CMAKE_CURRENT_BINARY_DIR}/ggml-patched")
+execute_process(COMMAND git -C "${YUE2_DIR}/ggml" rev-parse HEAD
+                OUTPUT_VARIABLE YUE2_GGML_REV OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+set(YUE2_GGML_STAMP "rev=${YUE2_GGML_REV}")
+foreach(P ${YUE2_GGML_PATCHES})
+    file(SHA256 "${P}" H)
+    string(APPEND YUE2_GGML_STAMP " ${H}")
+endforeach()
+set(YUE2_GGML_OLD_STAMP "")
+if(EXISTS "${YUE2_GGML_DIR}.stamp")
+    file(READ "${YUE2_GGML_DIR}.stamp" YUE2_GGML_OLD_STAMP)
+endif()
+if(NOT YUE2_GGML_OLD_STAMP STREQUAL YUE2_GGML_STAMP OR NOT EXISTS "${YUE2_GGML_DIR}/CMakeLists.txt")
+    find_program(YUE2_PATCH_EXE patch REQUIRED)
+    file(REMOVE_RECURSE "${YUE2_GGML_DIR}")
+    file(COPY "${YUE2_DIR}/ggml/" DESTINATION "${YUE2_GGML_DIR}" PATTERN ".git" EXCLUDE)
+    foreach(P ${YUE2_GGML_PATCHES})
+        execute_process(COMMAND "${YUE2_PATCH_EXE}" -p1 --forward --batch -i "${P}"
+                        WORKING_DIRECTORY "${YUE2_GGML_DIR}" RESULT_VARIABLE R OUTPUT_VARIABLE O ERROR_VARIABLE E)
+        if(NOT R EQUAL 0)
+            message(FATAL_ERROR "YuE2: ggml patch ${P} does not apply: ${O}${E}")
+        endif()
+        message(STATUS "YuE2: applied ${P}")
+    endforeach()
+    file(WRITE "${YUE2_GGML_DIR}.stamp" "${YUE2_GGML_STAMP}")
+endif()
+add_subdirectory("${YUE2_GGML_DIR}" ggml)
 
 add_library(yue2_yyjson STATIC "${YUE2_DIR}/vendor/yyjson/yyjson.c")
 target_include_directories(yue2_yyjson PUBLIC "${YUE2_DIR}/vendor/yyjson")
@@ -88,7 +119,7 @@ add_library(yue2engine SHARED
     "${YUE2_SRC}/model-store.cpp"
 )
 target_include_directories(yue2engine PRIVATE "${YUE2_SRC}" "${YUE2_DIR}" "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}")
-target_include_directories(yue2engine SYSTEM PRIVATE "${YUE2_DIR}/ggml/include")
+target_include_directories(yue2engine SYSTEM PRIVATE "${YUE2_GGML_DIR}/include")
 target_compile_options(yue2engine PRIVATE -O3 -Wno-unused-function -Wno-unused-parameter)
 target_link_libraries(yue2engine PRIVATE ggml ggml-base ggml-cpu yue2_yyjson log android)
 

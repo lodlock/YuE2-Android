@@ -17,6 +17,8 @@ import android.widget.Spinner
 import android.widget.TextView
 import androidx.core.content.FileProvider
 import com.postcog.yue2.core.engine.ComputeDevice
+import com.postcog.yue2.core.engine.NpuMemoryCheck
+import com.postcog.yue2.core.engine.NpuPowerMode
 import com.postcog.yue2.core.engine.EngineOptions
 import com.postcog.yue2.core.engine.EngineRequest
 import com.postcog.yue2.core.models.ModelAsset
@@ -51,6 +53,7 @@ class EngineSections(
     private lateinit var formatSpinner: Spinner
     private lateinit var threadsSpinner: Spinner
     private lateinit var deviceSpinner: Spinner
+    private lateinit var powerSpinner: Spinner
     private lateinit var estimateOut: TextView
     private lateinit var progress: ProgressBar
     private lateinit var genOut: TextView
@@ -107,7 +110,17 @@ class EngineSections(
             adapter = ArrayAdapter(a, android.R.layout.simple_spinner_dropdown_item, ComputeDevice.entries.map { it.label })
             setSelection(ComputeDevice.fromWire(prefs.getString("device", null)).ordinal)
         }
-        col.addView(labelled("Device", deviceSpinner))
+        powerSpinner = Spinner(a).apply {
+            adapter = ArrayAdapter(a, android.R.layout.simple_spinner_dropdown_item, NpuPowerMode.entries.map { it.label })
+            setSelection(NpuPowerMode.fromWire(prefs.getString("power_mode", null)).ordinal)
+        }
+        col.addView(LinearLayout(a).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(labelled("Device", deviceSpinner), LinearLayout.LayoutParams(0, -2, 1f))
+            addView(labelled("NPU power", powerSpinner), LinearLayout.LayoutParams(0, -2, 1f))
+        })
+        col.addView(a.note("NPU power: Burst is fastest but a full song made the phone hot (thermal \"severe\" after about " +
+            "five minutes). Sustained holds steadier clocks; Balanced runs coolest and slowest."))
         col.addView(LinearLayout(a).apply {
             orientation = LinearLayout.HORIZONTAL
             addView(labelled("CPU threads", threadsSpinner), LinearLayout.LayoutParams(0, -2, 1f))
@@ -152,6 +165,7 @@ class EngineSections(
             .putString("format", FORMATS[formatSpinner.selectedItemPosition])
             .putInt("threads", THREADS[threadsSpinner.selectedItemPosition])
             .putString("device", device().wire)
+            .putString("power_mode", powerMode().wire)
             .apply()
     }
     fun onDestroy() { player?.release(); player = null }
@@ -164,6 +178,8 @@ class EngineSections(
     private fun deviceName(d: String?) = when (d) { "HTP0" -> "the NPU (HTP0)"; null -> "?"; else -> d }
 
     private fun device() = ComputeDevice.entries[deviceSpinner.selectedItemPosition]
+
+    private fun powerMode() = NpuPowerMode.entries[powerSpinner.selectedItemPosition]
 
     private fun backbone() = ModelManifest.BACKBONES[backboneSpinner.selectedItemPosition]
 
@@ -226,6 +242,7 @@ class EngineSections(
             outputFormat = FORMATS[formatSpinner.selectedItemPosition],
             cpuThreads = THREADS[threadsSpinner.selectedItemPosition],
             device = device(),
+            powerMode = powerMode(),
         )
     } catch (e: Exception) {
         genOut.text = "❌ Duration must be 1–600 seconds and steps 1–200."
@@ -247,10 +264,16 @@ class EngineSections(
         val req = result.request ?: run { estimateOut.text = "Check the song first: it is not valid yet."; return null }
         val opt = options() ?: return null
         val seq = EngineRequest.maxSeq(req, opt)
-        val kv = EngineRequest.kvMegabytes(seq)
-        val ar = backbone().sizeBytes * 0.588 / 1e6
-        estimateOut.text = "Context $seq tokens · cache ≈ ${kv} MB · peak memory ≈ ${"%.1f".format((ar + kv) / 1000)} GB " +
-            "(language model + cache; the audio half is smaller and loads after it)."
+        val mem = NpuMemoryCheck.check(req, opt, backbone().sizeBytes)
+        val npu = if (opt.device == ComputeDevice.CPU) "" else if (mem.fits) {
+            "\nNPU: fits, ${mem.headroomMb} MB to spare."
+        } else {
+            val longest = NpuMemoryCheck.longestFittingSeconds(req, opt, backbone().sizeBytes)
+            "\n⚠️ NPU: does not fit; the job will be refused. " +
+                (if (longest > 0) "Up to $longest s fits with this model; " else "") + "Q5_K_M or CPU only also work."
+        }
+        estimateOut.text = "Context $seq tokens · ${mem.describe()}." + npu
+        diag.info("generate.estimate", "memory estimate", mapOf("max_seq" to seq) + mem.toMap())
         return req
     }
 
@@ -263,8 +286,37 @@ class EngineSections(
         }
         val opt = options() ?: return
         estimate()
+        if (opt.device != ComputeDevice.CPU && opt.powerMode == NpuPowerMode.BURST &&
+            opt.durationSeconds >= LONG_SONG_S && charging()) {
+            diag.info("generate.heat_warning", "long song on burst while charging", mapOf("duration_s" to opt.durationSeconds))
+            android.app.AlertDialog.Builder(a)
+                .setTitle("Long song while charging")
+                .setMessage("Charging adds heat, and a full song on Burst made the phone hot and throttle. Unplug, or " +
+                    "use Sustained power, for a cooler run.")
+                .setPositiveButton("Use Sustained") { _, _ ->
+                    powerSpinner.setSelection(NpuPowerMode.SUSTAINED.ordinal)
+                    diag.info("generate.heat_warning", "switched to sustained")
+                    start(result.request!!, opt.copy(powerMode = NpuPowerMode.SUSTAINED))
+                }
+                .setNeutralButton("Start on Burst") { _, _ ->
+                    diag.info("generate.heat_warning", "kept burst")
+                    start(result.request!!, opt)
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+            return
+        }
+        start(result.request!!, opt)
+    }
+
+    private fun charging(): Boolean {
+        val b = a.registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
+        return (b?.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
+    }
+
+    private fun start(request: SongRequest, opt: EngineOptions) {
         askNotifications()
-        val err = jobs.generate(result.request!!, opt, backbone(), ModelManifest.VAE_F32)
+        val err = jobs.generate(request, opt, backbone(), ModelManifest.VAE_F32)
         if (err != null) {
             genOut.text = "❌ $err"
             diag.warn("generate", "not started", mapOf("reason" to err))
@@ -277,8 +329,10 @@ class EngineSections(
         val threads = THREADS[threadsSpinner.selectedItemPosition]
         val req = SongRequest(com.postcog.yue2.core.Samples.STYLE, com.postcog.yue2.core.Samples.LYRICS,
             com.postcog.yue2.core.protocol.Cot.FULL, abc = com.postcog.yue2.core.Samples.ABC)
-        val opt = EngineOptions(durationSeconds = 5.0, steps = 8, outputFormat = "mp3", cpuThreads = threads, device = device())
-        diag.info("speed_test", "quick speed test", mapOf("cpu_threads" to threads, "device" to device().wire, "backbone" to backbone().id))
+        val opt = EngineOptions(durationSeconds = 5.0, steps = 8, outputFormat = "mp3", cpuThreads = threads, device = device(),
+            powerMode = powerMode())
+        diag.info("speed_test", "quick speed test", mapOf("cpu_threads" to threads, "device" to device().wire,
+            "power_mode" to powerMode().wire, "backbone" to backbone().id))
         val err = jobs.generate(req, opt, backbone(), ModelManifest.VAE_F32)
         if (err != null) genOut.text = "❌ $err"
         player?.release(); player = null
@@ -325,5 +379,7 @@ class EngineSections(
     private companion object {
         val FORMATS = listOf("mp3", "wav16")
         val THREADS = listOf(0, 4, 6, 8)
+        /** Songs this long or longer get the charging-heat warning on Burst. */
+        const val LONG_SONG_S = 90.0
     }
 }
