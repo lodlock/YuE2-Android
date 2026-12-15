@@ -138,6 +138,25 @@ more room). (5) The phone was charging, which adds heat.
   the result); a song check finding `lyrics_ending` when the last lyrics section is not an
   outro/ending. Host: 5 s job → `faded_s` 1.25, tail −52 dBFS. Why the model repeats rather than
   ends is not established; the owner offered the MP3 (their choice; never commit it).
+- Two NPU sessions (Y-25): `third_party/patches/yue2-two-sessions.patch` (qwen3-lm.h, nar.h,
+  static-graph.h) + `yue2-runtime/src/main/cpp/yue2_split.h` (appended to the build's backend.h
+  after yue2_placement.h). `yue2_split_layer` > 0: LM and NAR layers >= split, their KV layers,
+  the LM head, final norms and `llm2vae` load on HTP1 (own WeightCtx / KV ctx+buffer); the
+  embedding and the NAR input side stay on HTP0. Scheduler = [HTP0, HTP1, CPU]
+  (`yue2_split_sched_new`); the LM static decode graph's direct single-backend path is disabled
+  when the scheduler has > 2 backends. Adapters are refused under the split. Facts it relies on
+  (ggml-hexagon source): `GGML_HEXAGON_DEVICES=2` reserves a second FastRPC session (own address
+  space, own measured max_vmem); a session reading another's tensor maps that whole buffer
+  (`clone_buffer`), which is why weights/KV must stay with their ops; virtual-session copies use
+  `enqueue_cpy` on the destination.
+  Kotlin: `EngineOptions.npuSessions` (`NpuSessions` AUTO/ONE/TWO); `NpuMemoryCheck.plan/split`
+  pick one session if it fits (AUTO), else the most even split (embedding = full head, layer =
+  (LM - 2 heads)/28, NAR layer = LM layer, KV per layer; 256 MB per session working space,
+  unmeasured); client passes `split_layer` (bundle `KEY_SPLIT_LAYER`), service sets
+  `GGML_HEXAGON_DEVICES` 2 or 1; JNI `nativeGenerate(..., splitLayer, listener)` fails at stage
+  `device` if HTP1 is missing; result `device` = `HTP0+HTP1`. App: "NPU sessions" spinner; the
+  speed test honours it. Host check (env `YUE2_TEST_SPLIT_DEVICE=CPU`, test hook only): split at 14
+  → LM 771.2/527.8 MB, KV 112/112 MB, NAR 478.6/475.3 MB, MP3 bit-identical to unsplit.
 
 ### Status rows (M4)
 
@@ -145,7 +164,7 @@ more room). (5) The phone was charging, which adds heat.
 |---|---|
 | Source tests | pass (67, this commit, cloud JDK 21) |
 | Native build | pass (local, NDK 30 + Hexagon SDK 6.7.0.1, patched ggml + yue2 src patches) |
-| APK build/signature | build 16 pass (CI run #16); this commit built locally, CI not yet checked |
+| APK build/signature | build 16 pass (CI run #16); CI run #17 (`592772d`) pass; later commits built locally, CI to check |
 | Installed app | build 16 installed on OnePlus 15 |
 | Physical inference on NPU | pass (build 16): speed test 10.5 s; owner song 167 s at Q8_0 in 535 s on HTP0 except the LM head matmul (fixed in 17+, unverified); listening: no hiss, ending repeats then cuts |
 | Resource acceptance | not met yet: Sustained keeps thermal at moderate on 167 s; 6 min at Q8_0/fp16 does not fit one DSP session |
@@ -309,10 +328,11 @@ yue2.cpp, llama.cpp docs) and the fixture generator script. Nothing was written 
 
 ## Next action
 
-1. Two DSP sessions (`GGML_HEXAGON_NDEV=2`, HTP0 + HTP1): split LM layers and their KV across
-   them so Q8_0 or fp16 reaches ~6 min (the per-session window is the limit: one session holds
-   LM + KV). Update `NpuMemoryCheck` to a per-session check.
-2. Phone run of build 17+: LM placement should show no CPU matmul; VAE CPU ops should drop;
-   FLAC output; `[Ending]` line on a capped song.
+1. Phone run of build 17+ (TESTING "build 17"): LM placement should show no CPU matmul; VAE CPU
+   ops should drop; FLAC output; `[Ending]` line; then the speed test with *Two sessions*: read
+   `[Split]` lines, `ggml-hex:` errors, `[Placement]` per backend (HTP0/HTP1 counts), and timing
+   against one session. If HTP1 fails to open, check ggml-hex session lines (unsigned PD for a
+   second session). Then Q8_0 at 360 s.
+2. Replace the 256 MB split working-space guess with measured compute-buffer sizes.
 3. Then: BF16 backbone (7.17 GB) in the manifest with its hash; OpenCL GPU backend comparison;
    ADPF hint experiment.

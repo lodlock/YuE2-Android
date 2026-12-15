@@ -48,7 +48,8 @@ public class Yue2EngineService : Service() {
             return
         }
         jobRan = true
-        pointDspAtAppLibraries(data.getString(EngineProtocol.KEY_POWER_MODE))
+        val splitLayer = data.getInt(EngineProtocol.KEY_SPLIT_LAYER, 0)
+        pointDspAtAppLibraries(data.getString(EngineProtocol.KEY_POWER_MODE), if (splitLayer > 0) 2 else 1)
         Thread({
             val result = try {
                 NativeEngine.loadError?.let { err ->
@@ -61,6 +62,7 @@ public class Yue2EngineService : Service() {
                     data.getInt(EngineProtocol.KEY_MAX_SEQ),
                     data.getInt(EngineProtocol.KEY_THREADS),
                     data.getString(EngineProtocol.KEY_DEVICE) ?: "auto",
+                    splitLayer,
                 ) { line -> send(reply, EngineProtocol.MSG_LINE, EngineProtocol.KEY_LINE, String(line, Charsets.UTF_8)) }
             } catch (t: Throwable) {
                 """{"ok":false,"stage":"service","error":${quote("${t.javaClass.simpleName}: ${t.message}")}}"""
@@ -78,13 +80,16 @@ public class Yue2EngineService : Service() {
      * finds it through these variables; ggml-hexagon reads GGML_HEXAGON_LIBHTP_DIR first.
      * The power mode is read once, when ggml-hexagon starts; each job runs in a fresh process, so
      * setting it here before the job applies it to that job. ggml-hexagon logs the mode it used.
+     * The session count (GGML_HEXAGON_DEVICES) is read at the same moment: 2 opens HTP1 next to
+     * HTP0 for a job split across two sessions.
      */
-    private fun pointDspAtAppLibraries(powerMode: String?) {
+    private fun pointDspAtAppLibraries(powerMode: String?, sessions: Int) {
         val dir = applicationInfo.nativeLibraryDir
         try {
             android.system.Os.setenv("GGML_HEXAGON_LIBHTP_DIR", dir, true)
             android.system.Os.setenv("ADSP_LIBRARY_PATH", dir, true)
             android.system.Os.setenv("GGML_HEXAGON_POWER_MODE", powerMode ?: "burst", true)
+            android.system.Os.setenv("GGML_HEXAGON_DEVICES", sessions.toString(), true)
         } catch (e: Exception) {
             Log.w(TAG, "setenv failed: ${e.message}")
         }
@@ -164,6 +169,7 @@ internal object EngineProtocol {
     const val KEY_DEVICE = "device"
     const val KEY_POWER_MODE = "power_mode"
     const val KEY_FLAC = "flac"
+    const val KEY_SPLIT_LAYER = "split_layer"
     const val KEY_LINE = "line"
     const val KEY_RESULT = "result"
 }

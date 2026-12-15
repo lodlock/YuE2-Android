@@ -19,8 +19,8 @@ The music engine (yue2-runtime/src/main/cpp, libyue2engine.so) is built from the
 submodule third_party/yue2.cpp (https://github.com/ServeurpersoCom/yue2.cpp, commit 1c5453a),
 compiled with small build-time patches applied to a copy of src/backend.h (CPU thread count,
 per-stage placement report; see yue2-runtime/src/main/cpp/CMakeLists.txt and yue2_placement.h),
-with patches to the build copy of its src/ (third_party/patches/yue2-lm-head-window.patch and
-yue2-vae-row-split.patch, ours, MIT), and with ggml built from a patched copy:
+with patches to the build copy of its src/ (third_party/patches/yue2-lm-head-window.patch,
+yue2-vae-row-split.patch and yue2-two-sessions.patch, ours, MIT), and with ggml built from a patched copy:
 third_party/patches/ggml-hexagon-sin.patch (ours, MIT) adds a sine operation to ggml-hexagon.
 The submodule itself is not modified.
 

@@ -88,7 +88,15 @@ Ideally not while charging, so heat readings compare fairly.
    188 s). Optional: add an `[Outro]` section to the lyrics (and outro bars to the ABC), since the
    song check now mentions it. The log has an `[Ending]` line: either the model ended the song
    itself, or the cap came first and the last seconds were faded out.
-4. Copy the log after each run.
+4. **Two NPU sessions (new, experimental).** Section 4 has **NPU sessions**: *Automatic* (as
+   before for anything that fits one session), *One*, *Two*. First run the **Quick speed test**
+   with *Two sessions* (NPU only, Q5_K_M). The log should show `[Engine] two NPU sessions`,
+   `[Split] LM weights: ... MB on the first session, ... MB on HTP1`, the same for the KV cache
+   and the NAR, and the result "on the NPU (two sessions, HTP0+HTP1)". Compare its time with the
+   one-session speed test.
+5. If that works: **Estimate memory** for your song at Q8_0 and 360 s. With Automatic it should
+   say it fits two sessions. Then generate it (Sustained). This is the 6-minute Q8_0 case.
+6. Copy the log after each run.
 
 ## Send the results
 

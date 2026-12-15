@@ -41,10 +41,36 @@ class NpuMemoryCheckTest {
     }
 
     @Test fun longestFittingIsConsistent() {
-        val best = NpuMemoryCheck.longestFittingSeconds(song, EngineOptions(30.0), q8)
+        val one = EngineOptions(30.0, npuSessions = NpuSessions.ONE)
+        val best = NpuMemoryCheck.longestFittingSeconds(song, one, q8)
         assertTrue(best in 300..359, "$best")
         assertTrue(NpuMemoryCheck.check(song, EngineOptions(best.toDouble()), q8).fits)
         assertFalse(NpuMemoryCheck.check(song, EngineOptions(best + 1.0), q8).fits)
+        // With a second session allowed, the longest song the engine takes (600 s) fits at Q8_0
+        assertEquals(600, NpuMemoryCheck.longestFittingSeconds(song, EngineOptions(30.0), q8))
+    }
+
+    @Test fun autoUsesASecondSessionOnlyWhenOneIsTooSmall() {
+        val short = NpuMemoryCheck.plan(song, EngineOptions(167.0), q8)
+        assertEquals(1, short.sessions)
+        assertEquals(0, short.splitLayer)
+        val long = NpuMemoryCheck.plan(song, EngineOptions(360.0), q8)
+        assertEquals(2, long.sessions)
+        assertTrue(long.fits, long.describe())
+        assertFalse(NpuMemoryCheck.plan(song, EngineOptions(360.0, npuSessions = NpuSessions.ONE), q8).fits)
+        assertEquals(2, NpuMemoryCheck.plan(song, EngineOptions(30.0, npuSessions = NpuSessions.TWO), q5).sessions)
+    }
+
+    @Test fun splitBalancesTheSessions() {
+        val r = NpuMemoryCheck.split(song, EngineOptions(360.0), q8)
+        assertTrue(r.splitLayer in 10..16, r.describe())
+        // Q8_0 at 360 s: LM 2,196 MB (head 383, embedding 383, 28 layers of ~51 MB) + KV 1,456 MB
+        assertEquals(1456, r.kvMb)
+        assertTrue(maxOf(r.firstMb, r.secondMb) - minOf(r.firstMb, r.secondMb) < 120, r.describe())
+        assertTrue(r.firstMb + r.secondMb in 3300..3500, r.describe())
+        // Q5_K_M: the embedding and head are the measured 295.9 MB each
+        val q5r = NpuMemoryCheck.split(song.copy(abc = null), EngineOptions(30.0), q5)
+        assertTrue(q5r.firstMb in 900..1300 && q5r.secondMb in 900..1300, q5r.describe())
     }
 
     @Test fun unknownFileUsesShare() {

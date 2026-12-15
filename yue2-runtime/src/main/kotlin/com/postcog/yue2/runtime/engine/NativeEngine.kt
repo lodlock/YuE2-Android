@@ -25,6 +25,8 @@ internal object NativeEngine {
         maxSeq: Int,
         cpuThreads: Int,
         deviceMode: String,
+        /** First backbone layer on the second NPU session (HTP1); 0 = one session. */
+        splitLayer: Int,
         listener: LineListener,
     ): String
 

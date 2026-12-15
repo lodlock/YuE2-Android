@@ -23,6 +23,8 @@ public data class EngineOptions(
     val device: ComputeDevice = ComputeDevice.AUTO,
     /** NPU clock profile; see [NpuPowerMode]. Ignored on the CPU. */
     val powerMode: NpuPowerMode = NpuPowerMode.BURST,
+    /** One or two NPU sessions; see [NpuSessions]. Ignored on the CPU. */
+    val npuSessions: NpuSessions = NpuSessions.AUTO,
 ) {
     init {
         require(durationSeconds > 0 && durationSeconds <= 600) { "duration must be in (0, 600] seconds" }
@@ -60,6 +62,23 @@ public enum class NpuPowerMode(public val wire: String, public val label: String
 
     public companion object {
         public fun fromWire(wire: String?): NpuPowerMode = entries.firstOrNull { it.wire == wire } ?: BURST
+    }
+}
+
+/**
+ * How many ggml-hexagon sessions a job may use. One session maps at most ~3.2 GB (its DSP address
+ * space); a second session (HTP1, same DSP) has a window of its own, and the engine then splits
+ * the backbone by layer across the two (patch yue2-two-sessions). [AUTO] uses the second session
+ * only for a job that does not fit in one, so jobs that fit run exactly as before. The split is
+ * new and not yet measured on a phone.
+ */
+public enum class NpuSessions(public val wire: String, public val label: String) {
+    AUTO("auto", "Automatic (a second session only when one is too small)"),
+    ONE("1", "One session"),
+    TWO("2", "Two sessions (experimental)");
+
+    public companion object {
+        public fun fromWire(wire: String?): NpuSessions = entries.firstOrNull { it.wire == wire } ?: AUTO
     }
 }
 
