@@ -48,6 +48,25 @@
   Run #10 failed: `docker cp` could not create the read-only folders as the runner user.
 - Not verified: anything on the DSP. No HTP session has been opened on a phone yet.
 
+### Physical evidence: first NPU run (build 11, session 20261215-021043-c052)
+
+NPU-only quick speed test (sample, 5 s, 8 steps, Q5_K_M, 8 CPU threads). HTP0 session opened on
+cdsp (v81, DMA64, hwinfo: 10 threads, 8 HVX, 1 HMX, 8 MB VTCM), skel loaded by absolute path from
+`nativeLibraryDir`, vmem 3,347,095,552, power mode burst. Result ok, `"device":"HTP0"`, the owner
+played the audio.
+
+| Stage | Placement | NPU (build 11) | CPU 8 threads (build 8) |
+|---|---|---|---|
+| LM load | 1,542.4 MB weights + 224 MB KV in HTP0 buffers | 2.5 s | n/a |
+| LM prefill | 126/127 matmuls on HTP0 (1 on CPU) | 589 tokens/s | 47.8 tokens/s |
+| LM decode | same | 29.2 ms/token | 61 ms/token |
+| NAR | 144/144 matmuls, all 658 ops on HTP0 | 120 ms/step (first step 466 ms) | 5.6 s/step |
+| VAE | 6/6 matmuls on HTP0; 91 ops on CPU (ADD, MUL, SIN, COL2IM_1D), 135 splits | 1.56 s | not split out |
+| Total | | **11.2 s** | 67.1 s |
+
+Engine peak RSS 1,238 MB (CPU run: 3,242 MB): the weights live in FastRPC shared buffers, which
+RSS does not fully count, so RSS is not the memory footprint on the NPU path. Thermal "none".
+
 ### Status rows (M4)
 
 | Row | State |
@@ -55,8 +74,8 @@
 | Source tests | pass (63) |
 | Native build | pass (local, NDK 30 + Hexagon SDK 6.7.0.1) |
 | APK build/signature | pass: CI run #11 (`15fe25b`), dev key, `yue2-lab.apk` 20,413,965 B on dev-latest; CI check confirms the four `libggml-htp-v*.so` |
-| Installed app | pending |
-| Physical inference on NPU | pending |
+| Installed app | build 11 installed on OnePlus 15 |
+| Physical inference on NPU | pass for the speed test: all three stages ran their matmuls on HTP0 (placement lines); own song pending |
 | Resource acceptance | not assessed |
 | Distribution clearance (DSP libraries) | **pending** |
 | Integration acceptance (LODNARB) | not started |
