@@ -29,7 +29,7 @@ ABC with chords and `cot = melody` for one without. This is upstream behaviour, 
   MIT) is compiled into `libyue2engine.so` and runs in its own `:yue2engine` process. The app
   downloads or imports the pinned GGUF files (SHA-256 checked), generates with progress, cancel,
   playback and sharing, and logs every stage. Done when a song is generated on the OnePlus 15.
-- [ ] **M4: NPU** (code in build 9+, waiting for the phone run). ggml-hexagon is built in CI with
+- [ ] **M4: NPU** (code in build 11+, waiting for the phone run). ggml-hexagon is built in CI with
   the Hexagon SDK from the Snapdragon toolchain image. The engine has a device choice: Automatic
   (NPU, else CPU with a FALLBACK line), NPU only (strict: fails at stage "device") and CPU only.
   Each stage logs a `[Placement]` line with its operations per backend, so a stage is called NPU

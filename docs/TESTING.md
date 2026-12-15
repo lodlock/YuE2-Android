@@ -50,7 +50,7 @@ The engine runs on the CPU for now. It is slow, and the first run is to see that
 5. A failure or crash is logged. Copy the log either way, because the timings of each stage are
    what we need for the NPU work.
 
-## What to test (milestone 4: NPU, build 9 and later)
+## What to test (milestone 4: NPU, build 11 and later)
 
 1. Section 4 now has **Device**: *Automatic (NPU, else CPU)*, *NPU only* and *CPU only*.
 2. Choose **NPU only**, CPU threads **8**, backbone Q5_K_M, and tap *Quick speed test*. If the NPU
