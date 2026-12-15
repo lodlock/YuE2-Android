@@ -164,7 +164,7 @@ more room). (5) The phone was charging, which adds heat.
 |---|---|
 | Source tests | pass (67, this commit, cloud JDK 21) |
 | Native build | pass (local, NDK 30 + Hexagon SDK 6.7.0.1, patched ggml + yue2 src patches) |
-| APK build/signature | build 16 pass (CI run #16); CI run #17 (`592772d`) pass; later commits built locally, CI to check |
+| APK build/signature | CI run #17 (`592772d`), #18 (`21f7fb5`), #19 (`8d7fc35`) pass |
 | Installed app | build 16 installed on OnePlus 15 |
 | Physical inference on NPU | pass (build 16): speed test 10.5 s; owner song 167 s at Q8_0 in 535 s on HTP0 except the LM head matmul (fixed in 17+, unverified); listening: no hiss, ending repeats then cuts |
 | Resource acceptance | not met yet: Sustained keeps thermal at moderate on 167 s; 6 min at Q8_0/fp16 does not fit one DSP session |
