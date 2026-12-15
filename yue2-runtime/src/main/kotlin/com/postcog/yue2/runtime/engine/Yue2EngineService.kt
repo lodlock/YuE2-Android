@@ -45,7 +45,7 @@ public class Yue2EngineService : Service() {
             return
         }
         jobRan = true
-        pointDspAtAppLibraries()
+        pointDspAtAppLibraries(data.getString(EngineProtocol.KEY_POWER_MODE))
         Thread({
             val result = try {
                 NativeEngine.loadError?.let { err ->
@@ -71,12 +71,15 @@ public class Yue2EngineService : Service() {
      * The NPU half of ggml-hexagon (libggml-htp-v<arch>.so) ships in this app's native library
      * folder, which the app's manifest keeps extracted on disk. The FastRPC loader on the DSP side
      * finds it through these variables; ggml-hexagon reads GGML_HEXAGON_LIBHTP_DIR first.
+     * The power mode is read once, when ggml-hexagon starts; each job runs in a fresh process, so
+     * setting it here before the job applies it to that job. ggml-hexagon logs the mode it used.
      */
-    private fun pointDspAtAppLibraries() {
+    private fun pointDspAtAppLibraries(powerMode: String?) {
         val dir = applicationInfo.nativeLibraryDir
         try {
             android.system.Os.setenv("GGML_HEXAGON_LIBHTP_DIR", dir, true)
             android.system.Os.setenv("ADSP_LIBRARY_PATH", dir, true)
+            android.system.Os.setenv("GGML_HEXAGON_POWER_MODE", powerMode ?: "burst", true)
         } catch (e: Exception) {
             Log.w(TAG, "setenv failed: ${e.message}")
         }
@@ -128,6 +131,7 @@ internal object EngineProtocol {
     const val KEY_MAX_SEQ = "max_seq"
     const val KEY_THREADS = "cpu_threads"
     const val KEY_DEVICE = "device"
+    const val KEY_POWER_MODE = "power_mode"
     const val KEY_LINE = "line"
     const val KEY_RESULT = "result"
 }

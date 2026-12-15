@@ -18,6 +18,8 @@ import com.postcog.yue2.core.engine.EngineProgressParser
 import com.postcog.yue2.core.engine.EngineRequest
 import com.postcog.yue2.core.engine.EngineStage
 import com.postcog.yue2.core.engine.EngineTimings
+import com.postcog.yue2.core.engine.ComputeDevice
+import com.postcog.yue2.core.engine.NpuMemoryCheck
 import com.postcog.yue2.core.protocol.SongRequest
 import org.json.JSONObject
 import java.io.File
@@ -124,10 +126,30 @@ public class Yue2EngineClient(private val context: Context, private val diag: Di
             "cot" to request.cot.name.lowercase(), "seed" to request.seed,
             "style_chars" to request.style.length, "lyrics_chars" to request.lyrics.length,
             "abc_chars" to (request.abc?.length ?: 0), "abc_sha256" to request.abc?.let(::sha256),
-            "duration_s" to options.durationSeconds, "steps" to options.steps, "format" to options.outputFormat, "cpu_threads" to options.cpuThreads, "device" to options.device.wire,
+            "duration_s" to options.durationSeconds, "steps" to options.steps, "format" to options.outputFormat, "cpu_threads" to options.cpuThreads, "device" to options.device.wire, "power_mode" to options.powerMode.wire,
             "max_seq" to maxSeq, "kv_mb_est" to EngineRequest.kvMegabytes(maxSeq),
             "model" to model.name, "model_bytes" to model.length(), "vae" to vae.name, "vae_bytes" to vae.length(),
         ))
+        if (options.device != ComputeDevice.CPU) {
+            val mem = NpuMemoryCheck.check(request, options, model.length())
+            val longest = if (mem.fits) null else NpuMemoryCheck.longestFittingSeconds(request, options, model.length())
+            val data = mem.toMap() + ("longest_fitting_s" to longest)
+            if (mem.fits) {
+                diag.info("engine.preflight", "fits the NPU memory window", data)
+            } else {
+                // Refused rather than started: past the window ggml-hexagon cannot map the cache, and
+                // falling back to the CPU would turn minutes into hours without being asked.
+                val hint = if (longest != null && longest > 0) "Use $longest s or less, a smaller model (Q5_K_M), or Device: CPU only."
+                else "Use a smaller model (Q5_K_M) or Device: CPU only."
+                diag.warn("engine.preflight", "over the NPU memory window; job not started", data)
+                val refused = EngineResult(false, "preflight", "This song ${mem.describe()}. $hint",
+                    null, null, null, 0.0, false, false, "")
+                diag.error("engine.result", "generation failed", mapOf("ok" to false, "stage" to "preflight"))
+                this.listener = null
+                main.post { listener.onFinished(refused) }
+                return
+            }
+        }
         val conn = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName, binder: IBinder) {
                 diag.info("engine.bind", "engine process connected")
@@ -144,6 +166,7 @@ public class Yue2EngineClient(private val context: Context, private val diag: Di
                         putInt(EngineProtocol.KEY_MAX_SEQ, maxSeq)
                         putInt(EngineProtocol.KEY_THREADS, options.cpuThreads)
                         putString(EngineProtocol.KEY_DEVICE, options.device.wire)
+                        putString(EngineProtocol.KEY_POWER_MODE, options.powerMode.wire)
                     }
                 })
             }

@@ -62,6 +62,21 @@ The engine runs on the CPU for now. It is slow, and the first run is to see that
 5. Copy the log after each run. The `engine.device` and `engine.placement` lines are the evidence
    of what ran on the NPU.
 
+## What to test (build 15: NPU fixes)
+
+Ideally not while charging, so heat readings compare fairly.
+
+1. Section 4 has a new **NPU power** setting: *Burst* (as before), *Sustained* and *Balanced*.
+2. **Quick speed test** with *NPU only*, Q5_K_M, Burst. Compare with build 11 (11.2 s in total,
+   VAE 1.56 s). The VAE placement line should show far fewer splits than before (135–153).
+3. Tap **Estimate memory** with your song at Q8_0 and 167 s: it should say it fits. Then try
+   300 s: it should say it does not fit and name the longest duration that does. Generating at
+   300 s with NPU only should fail straight away at stage "preflight" with the same message.
+4. Your full song (167 s, Q8_0) on **Sustained**. Compare total time, VAE time and the thermal
+   state with build 11 (504 s; VAE 90 s; "severe"). If time allows, once more on Burst.
+5. Copy the log after each run. New lines: `engine.preflight`, `ggml-hex: ... power mode`, and
+   `[Placement] LM: CPU mul_mat ...` (which matrix multiply still runs on the CPU, and why).
+
 ## Send the results
 
 Tap **Copy log** and paste it into our chat. That's the easiest way. Or use **Share log file**

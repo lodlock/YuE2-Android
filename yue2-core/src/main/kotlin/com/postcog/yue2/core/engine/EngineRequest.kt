@@ -18,6 +18,8 @@ public data class EngineOptions(
     val cpuThreads: Int = 0,
     /** Where the model stages run; see [ComputeDevice]. */
     val device: ComputeDevice = ComputeDevice.AUTO,
+    /** NPU clock profile; see [NpuPowerMode]. Ignored on the CPU. */
+    val powerMode: NpuPowerMode = NpuPowerMode.BURST,
 ) {
     init {
         require(durationSeconds > 0 && durationSeconds <= 600) { "duration must be in (0, 600] seconds" }
@@ -39,6 +41,22 @@ public enum class ComputeDevice(public val wire: String, public val label: Strin
 
     public companion object {
         public fun fromWire(wire: String?): ComputeDevice = entries.firstOrNull { it.wire == wire } ?: AUTO
+    }
+}
+
+/**
+ * Clock and voltage profile ggml-hexagon asks the NPU for at session start
+ * (GGML_HEXAGON_POWER_MODE; the wire names are ggml-hexagon's). [BURST] is ggml-hexagon's default
+ * and the fastest; on a 167 s song it reached thermal "severe" in about five minutes. The others
+ * trade speed for heat over long runs.
+ */
+public enum class NpuPowerMode(public val wire: String, public val label: String) {
+    BURST("burst", "Burst (fastest, hottest)"),
+    SUSTAINED("sustained_high_performance", "Sustained (steady clocks for long songs)"),
+    BALANCED("balanced", "Balanced (coolest, slowest)");
+
+    public companion object {
+        public fun fromWire(wire: String?): NpuPowerMode = entries.firstOrNull { it.wire == wire } ?: BURST
     }
 }
 
@@ -80,6 +98,13 @@ public object EngineRequest {
         return rounded.coerceIn(2048, YuE2Tokens.CONTEXT)
     }
 
-    /** KV memory estimate in MB, scaled from yue2.cpp's measured 2,688 MB at the full context. */
+    /** KV memory estimate in MB for one cache set, scaled from yue2.cpp's 2,688 MB at the full context. */
     public fun kvMegabytes(maxSeq: Int): Int = (2688L * maxSeq / YuE2Tokens.CONTEXT).toInt()
+
+    /**
+     * KV cache sets yue2.cpp allocates: two under classifier-free guidance (an unconditional prefix
+     * per song), which it uses when the guidance is not 1.0. Its default guidance is 1.01 with
+     * cot=off and 1.0 otherwise (prompt.h, yue2_default_guidance).
+     */
+    public fun kvSets(request: SongRequest): Int = if (request.guidance != 1.0) 2 else 1
 }

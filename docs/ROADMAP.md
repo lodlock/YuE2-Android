@@ -29,12 +29,14 @@ ABC with chords and `cot = melody` for one without. This is upstream behaviour, 
   MIT) is compiled into `libyue2engine.so` and runs in its own `:yue2engine` process. The app
   downloads or imports the pinned GGUF files (SHA-256 checked), generates with progress, cancel,
   playback and sharing, and logs every stage. Done when a song is generated on the OnePlus 15.
-- [ ] **M4: NPU** (code in build 11+, waiting for the phone run). ggml-hexagon is built in CI with
+- [ ] **M4: NPU** (first phone runs in build 11: a 167 s song in 504 s; fixes in build 15). ggml-hexagon is built in CI with
   the Hexagon SDK from the Snapdragon toolchain image. The engine has a device choice: Automatic
   (NPU, else CPU with a FALLBACK line), NPU only (strict: fails at stage "device") and CPU only.
   Each stage logs a `[Placement]` line with its operations per backend, so a stage is called NPU
-  only when its work ran there. Next: measure, then fp16/BF16 weights, multiple DSP sessions and
-  the OpenCL GPU backend for comparison.
+  only when its work ran there. Build 15: the VAE's sine runs on the NPU (our ggml patch,
+  third_party/patches), an NPU power setting with a heat warning, a pre-flight check against the
+  NPU memory window, and the CPU matmuls named in the log. Next: confirm on the phone, then
+  fp16/BF16 weights, multiple DSP sessions and the OpenCL GPU backend for comparison.
 - [ ] **M5: LODNARB module.** A versioned, typed job API (probe capabilities, validate assets,
   create ABC / song jobs, observe, cancel, release, get result) that the host adapts; the host
   supplies storage, permission policy, resource admission and model-source adapters. Then an Expo/React Native module wrapping `yue2-runtime`, with a small
