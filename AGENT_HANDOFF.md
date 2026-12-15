@@ -43,6 +43,9 @@
   Hexagon NPU backend)`; placement lines `LM: 1057 nodes ... mul_mat CPU=183/183`,
   `NAR: 1163 nodes ... CPU=200/200`, `VAE: 495 nodes ... CPU=6/6`; result ok, `"device":"CPU"`,
   5.0 s of audio.
+- CI run #11: SDK extracted from the image (3.3 GB, unpacked as root, then cached), Gradle build
+  4 min 23 s, APK contains `libggml-htp-v73/v75/v79/v81.so` and `libyue2engine.so` (29.7 MB).
+  Run #10 failed: `docker cp` could not create the read-only folders as the runner user.
 - Not verified: anything on the DSP. No HTP session has been opened on a phone yet.
 
 ### Status rows (M4)
@@ -51,7 +54,7 @@
 |---|---|
 | Source tests | pass (63) |
 | Native build | pass (local, NDK 30 + Hexagon SDK 6.7.0.1) |
-| APK build/signature | pass locally (dev key); CI run pending |
+| APK build/signature | pass: CI run #11 (`15fe25b`), dev key, `yue2-lab.apk` 20,413,965 B on dev-latest; CI check confirms the four `libggml-htp-v*.so` |
 | Installed app | pending |
 | Physical inference on NPU | pending |
 | Resource acceptance | not assessed |

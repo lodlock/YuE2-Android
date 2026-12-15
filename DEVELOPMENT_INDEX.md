@@ -32,7 +32,7 @@ clearance and integration acceptance are different things.
 | M1 foundation | pass (cloud, JDK 21) | pass (NDK 30) | pass, dev-signed (CI run #2) | build 2 installed on OnePlus 15 | capability probe and preflight ran; NPU v81 + unsigned PD reported (no NPU execution yet) |
 | M2 ABC import | not started | | | | |
 | M3 engine on CPU | pass (61 tests) | pass (yue2.cpp CPU, NDK 30, thread patch) | pass (CI) | build 7 and 8 installed | 30 s generated and played (66 min, 4 threads); speed test 67 s at 8 threads |
-| M4 NPU | pass (63 tests); host CPU run checks fallback + placement | pass (ggml-hexagon + HTP v73–v81 skels, Hexagon SDK 6.7.0.1) | pass locally; CI pending | not yet | not yet: no NPU execution observed |
+| M4 NPU | pass (63 tests); host CPU run checks fallback + placement | pass (ggml-hexagon + HTP v73–v81 skels, Hexagon SDK 6.7.0.1) | pass (CI run #11) | not yet | not yet: no NPU execution observed |
 | M5 | not started | | | | |
 
 Distribution clearance of the Hexagon DSP libraries in the APK: **pending** (see docs/ROADMAP.md).
