@@ -157,6 +157,13 @@ more room). (5) The phone was charging, which adds heat.
   `device` if HTP1 is missing; result `device` = `HTP0+HTP1`. App: "NPU sessions" spinner; the
   speed test honours it. Host check (env `YUE2_TEST_SPLIT_DEVICE=CPU`, test hook only): split at 14
   → LM 771.2/527.8 MB, KV 112/112 MB, NAR 478.6/475.3 MB, MP3 bit-identical to unsplit.
+- Tools (`tools/README.md`): `tools/host-harness/run.sh` is the desktop engine build used for
+  every host check above (now in the repo, paths portable; re-verified from a clean build: same
+  MP3 as before, split 14 bit-identical); `tools/ggufsize.py` gives per-part GGUF sizes.
+- Owner's computer and phone: from now on a local Claude Code session can drive the OnePlus 15
+  over adb. Never uninstall the app or install an APK signed with another key than
+  `keystore/dev-debug.jks` (the installed models would be lost); NPU tests need an APK built with
+  the Hexagon SDK (CI dev-latest, or `HEXAGON_SDK_ROOT` set locally).
 
 ### Status rows (M4)
 
