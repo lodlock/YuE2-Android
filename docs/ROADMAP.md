@@ -25,8 +25,10 @@ ABC with chords and `cot = melody` for one without. This is upstream behaviour, 
 - [ ] **M2: ABC import.** Convert ordinary ABC (single voice, `L:1/8`, titles, `M:C`, and so on)
   into YuE2's native two-voice dialect, with a clear report of anything that cannot be converted
   exactly. Also MIDI preview of a score and transposition.
-- [ ] **M3: engine on CPU.** Integrate a YuE2 engine and produce audio on the phone, slowly but
-  correctly. Download the model and verify its hashes. Log every stage.
+- [ ] **M3: engine on CPU** (code done, waiting for the phone run). yue2.cpp (pinned submodule,
+  MIT) is compiled into `libyue2engine.so` and runs in its own `:yue2engine` process. The app
+  downloads or imports the pinned GGUF files (SHA-256 checked), generates with progress, cancel,
+  playback and sharing, and logs every stage. Done when a song is generated on the OnePlus 15.
 - [ ] **M4: NPU.** Move the heavy matrix work to the Hexagon NPU, measure each stage, and fall
   back per stage to GPU/CPU.
 - [ ] **M5: LODNARB module.** A versioned, typed job API (probe capabilities, validate assets,
@@ -55,4 +57,8 @@ ABC with chords and `cot = melody` for one without. This is upstream behaviour, 
 - Confirm on the OnePlus 15 that FastRPC reports v81 and unsigned PD to an ordinary app (the M1
   device check records this). Earlier research saw a second DSP with `max_sessions=0`; do not
   assume more than one NPU session.
-- Memory headroom on the test phone for the LM plus NAR plus VAE at once, or staged loading.
+- Memory headroom on the test phone. yue2.cpp's STRICT store keeps one half resident at a time:
+  the language model (about 1.5 GB at Q5_K_M) plus its cache (sized per job, about 0.4 GB for a
+  30 s test and about 0.9 GB for the owner's 163 s song), then the NAR and VAE (about 1.1 GB).
+- CPU speed of each stage on the phone (first M3 run). yue2.cpp fixes its CPU thread count at
+  half the cores (4 on the OnePlus 15); changing that would mean patching upstream.

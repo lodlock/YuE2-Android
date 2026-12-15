@@ -1,0 +1,158 @@
+package com.postcog.yue2.lab
+
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.provider.OpenableColumns
+import com.postcog.yue2.core.diag.Diagnostics
+import com.postcog.yue2.core.engine.EngineOptions
+import com.postcog.yue2.core.engine.EngineProgress
+import com.postcog.yue2.core.models.ModelAsset
+import com.postcog.yue2.core.protocol.SongRequest
+import com.postcog.yue2.runtime.engine.EngineListener
+import com.postcog.yue2.runtime.engine.EngineResult
+import com.postcog.yue2.runtime.engine.Yue2EngineClient
+import com.postcog.yue2.runtime.models.ModelInstaller
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.Executors
+
+/**
+ * Long-running work that must outlive the screen: model transfers and generation. Lives in the
+ * application so turning the phone or leaving the screen does not end a job, and holds the
+ * foreground keep-alive service while anything runs. Listeners are called on the main thread.
+ */
+class Jobs(private val app: LabApp, private val diag: Diagnostics) {
+    val installer = ModelInstaller(File(app.filesDir, "models"), diag)
+    val outputs = File(app.filesDir, "outputs").apply { mkdirs() }
+    private val engine = Yue2EngineClient(app, diag)
+    private val io = Executors.newSingleThreadExecutor()
+    private val main = Handler(Looper.getMainLooper())
+    private val listeners = LinkedHashSet<() -> Unit>()
+
+    data class Transfer(val label: String, val phase: String, val done: Long, val total: Long, val error: String? = null, val finished: Boolean = false)
+    data class Generation(
+        val stage: String, val fraction: Double?, val startedAt: Long, val lines: List<String>,
+        val result: EngineResult? = null,
+    )
+
+    @Volatile var transfer: Transfer? = null
+        private set
+    @Volatile private var transferCancel = false
+    var generation: Generation? = null
+        private set
+
+    val transferRunning get() = transfer?.finished == false
+    val generationRunning get() = engine.running
+
+    fun listen(l: () -> Unit) { listeners += l }
+    fun unlisten(l: () -> Unit) { listeners -= l }
+    private var notifyPosted = false
+    private fun changed() {
+        if (notifyPosted) return
+        notifyPosted = true
+        main.postDelayed({ notifyPosted = false; listeners.toList().forEach { it() }; KeepAliveService.update(app, this) }, 250)
+    }
+
+    // ---- Models ----------------------------------------------------------------------------
+
+    private fun runTransfer(label: String, block: (ModelInstaller.Progress, ModelInstaller.Cancel) -> String) {
+        if (transferRunning) return
+        transferCancel = false
+        transfer = Transfer(label, "starting", 0, -1)
+        KeepAliveService.start(app, this)
+        changed()
+        io.execute {
+            transfer = try {
+                val msg = block(
+                    { phase, done, total -> transfer = Transfer(label, if (phase == ModelInstaller.Phase.HASH) "checking SHA-256" else "copying", done, total); changed() },
+                    { transferCancel },
+                )
+                Transfer(label, msg, 0, -1, finished = true)
+            } catch (e: ModelInstaller.Cancelled) {
+                Transfer(label, "cancelled (a download resumes where it stopped)", 0, -1, finished = true)
+            } catch (e: Exception) {
+                Transfer(label, "failed", 0, -1, error = e.message ?: e.javaClass.simpleName, finished = true)
+            }
+            main.post { changed(); KeepAliveService.stopIfIdle(app, this) }
+        }
+    }
+
+    fun download(asset: ModelAsset) = runTransfer("Download ${asset.fileName}") { p, c ->
+        installer.download(asset, progress = p, cancel = c); "installed and verified"
+    }
+
+    fun verify(asset: ModelAsset) = runTransfer("Verify ${asset.fileName}") { p, c ->
+        installer.verify(asset, p, c); "verified"
+    }
+
+    fun import(uri: Uri) = runTransfer("Import file") { p, c ->
+        val size = app.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use {
+            if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null
+        }
+        val asset = app.contentResolver.openInputStream(uri)!!.use { installer.import(it, size, p, c) }
+        "imported ${asset.fileName}, verified"
+    }
+
+    fun cancelTransfer() {
+        diag.info("model.cancel", "transfer cancel requested", mapOf("label" to transfer?.label))
+        transferCancel = true
+    }
+
+    fun delete(asset: ModelAsset) {
+        if (transferRunning || generationRunning) return
+        installer.delete(asset)
+        changed()
+    }
+
+    // ---- Generation ------------------------------------------------------------------------
+
+    fun generate(request: SongRequest, options: EngineOptions, backbone: ModelAsset, vae: ModelAsset): String? {
+        if (generationRunning) return "a song is already being generated"
+        if (transferRunning) return "wait for the model transfer to finish"
+        if (!installer.installed(backbone)) return "${backbone.fileName} is not installed and verified"
+        if (!installer.installed(vae)) return "${vae.fileName} is not installed and verified"
+        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+        val outBase = File(File(outputs, stamp), "song")
+        val started = SystemClock.elapsedRealtime()
+        generation = Generation("starting", null, started, emptyList())
+        KeepAliveService.start(app, this)
+        changed()
+        engine.generate(request, options, installer.file(backbone), installer.file(vae), outBase, object : EngineListener {
+            override fun onProgress(progress: EngineProgress) {
+                generation = generation?.copy(stage = progress.stage.label, fraction = progress.fraction)
+                changed()
+            }
+
+            override fun onLine(line: String) {
+                generation = generation?.let { it.copy(lines = (it.lines + line).takeLast(12)) }
+                changed()
+            }
+
+            override fun onFinished(result: EngineResult) {
+                generation = generation?.copy(stage = if (result.ok) "done" else "failed", result = result)
+                changed()
+                KeepAliveService.stopIfIdle(app, this@Jobs)
+            }
+        })
+        return null
+    }
+
+    fun cancelGeneration() = engine.cancel()
+
+    /** One line for the keep-alive notification. */
+    fun statusLine(): String = when {
+        generationRunning -> generation?.let { g ->
+            "Generating: ${g.stage}" + (g.fraction?.let { " ${(it * 100).toInt()}%" } ?: "")
+        } ?: "Generating"
+        transferRunning -> transfer?.let { t ->
+            t.label + if (t.total > 0) " ${t.done * 100 / t.total}%" else ""
+        } ?: "Transferring"
+        else -> "Idle"
+    }
+
+    val busy get() = generationRunning || transferRunning
+}

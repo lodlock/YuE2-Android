@@ -16,7 +16,8 @@ Where things are and where each kind of record lives. Branch: `claude/vibrant-cl
 | Module | Role | Maps to the LODNARB reference's proposed shape |
 |---|---|---|
 | `yue2-core` | Pure Kotlin/JVM: YuE2 protocol, native-ABC toolkit, lyrics checks, preflight, diagnostics model | core-api + abc |
-| `yue2-runtime` | Android library: NPU/device probe (JNI), diagnostics store; future engine host | android-engine + native-runtime |
+| `yue2-runtime` | Android library: NPU/device probe (JNI), diagnostics store, yue2.cpp engine (JNI, `:yue2engine` process service + client), model installer | android-engine + native-runtime |
+| `third_party/yue2.cpp` | Pinned submodule (MIT), compiled unmodified | native-runtime |
 | `app` | Standalone test app "YuE2 Lab" (application id `com.postcog.yue2`) | standalone-app |
 | `yue2-core/src/test/resources` | Parity fixtures generated from upstream's Python tool | test-fixtures |
 
@@ -29,4 +30,6 @@ clearance and integration acceptance are different things.
 | Milestone | Source tests | Native build | APK build | Installed on phone | Physical result |
 |---|---|---|---|---|---|
 | M1 foundation | pass (cloud, JDK 21) | pass (NDK 30) | pass, dev-signed (CI run #2) | build 2 installed on OnePlus 15 | capability probe and preflight ran; NPU v81 + unsigned PD reported (no NPU execution yet) |
-| M2–M5 | not started | | | | |
+| M2 ABC import | not started | | | | |
+| M3 engine on CPU | pass (57 tests) | pass (yue2.cpp CPU, NDK 30) | pass (local; CI pending for the app commit) | not yet | not yet |
+| M4–M5 | not started | | | | |

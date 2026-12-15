@@ -7,9 +7,14 @@ import com.postcog.yue2.runtime.DiagnosticsStore
 class LabApp : Application() {
     lateinit var store: DiagnosticsStore
         private set
+    lateinit var jobs: Jobs
+        private set
 
     override fun onCreate() {
         super.onCreate()
+        // The engine service runs in its own process (":yue2engine") of this same app; it needs no
+        // app state, and must not open a diagnostics session or prune the logs of the real one.
+        if (getProcessName() != packageName) return
         store = DiagnosticsStore(this)
         store.installCrashHandler()
         val d = store.diagnostics
@@ -34,5 +39,6 @@ class LabApp : Application() {
             }
         }.onFailure { d.error("previous_session", "Could not read earlier session", mapOf("error" to it.toString())) }
         runCatching { store.prune() }
+        jobs = Jobs(this, d)
     }
 }
