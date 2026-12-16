@@ -52,5 +52,6 @@ kotlin {
 dependencies {
     api(project(":yue2-core"))
     testImplementation(libs.junit)
+    testImplementation(libs.org.json)
     testImplementation(kotlin("test-junit"))
 }

@@ -98,6 +98,15 @@ Ideally not while charging, so heat readings compare fairly.
    say it fits two sessions. Then generate it (Sustained). This is the 6-minute Q8_0 case.
 6. Copy the log after each run.
 
+## What to test (My songs)
+
+Every finished song is kept in section 5, **My songs**, until you delete it.
+
+1. **Play / stop**, **Share** and **Delete** work on any song in the list, not only the latest.
+2. **Use as base** loads that song's style, lyrics, score and seed back into section 2, after asking.
+3. **Save to Music** copies the song to Music/YuE2 Lab. Do this for songs you want to keep if you
+   ever uninstall the app, because uninstalling removes the list.
+
 ## Send the results
 
 Tap **Copy log** and paste it into our chat. That's the easiest way. Or use **Share log file**

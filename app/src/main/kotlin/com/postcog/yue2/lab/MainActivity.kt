@@ -174,12 +174,12 @@ class MainActivity : Activity() {
         ))
         songOut = output().also { col.addView(it) }
 
-        engine = EngineSections(this) {
+        engine = EngineSections(this, {
             EngineSections.SongInput(styleIn.text.toString(), lyricsIn.text.toString(), currentCot(), currentSeed(), abcIn.text.toString())
-        }
+        }, ::loadRequest)
         engine.build(col)
 
-        col.addView(heading("5. Diagnostics"))
+        col.addView(heading("6. Diagnostics"))
         col.addView(note("Every step above is logged. Send the log back so we can see what happened on your phone."))
         col.addView(row(
             button("Copy log") { copyLog() },
@@ -331,6 +331,15 @@ class MainActivity : Activity() {
             "❌ ${e.message}"
         }
         songOut.text = text
+    }
+
+    private fun loadRequest(r: com.postcog.yue2.core.protocol.SongRequest) {
+        styleIn.setText(r.style)
+        lyricsIn.setText(r.lyrics)
+        abcIn.setText(r.abc.orEmpty())
+        cotSpinner.setSelection(r.cot.ordinal)
+        seedIn.setText(r.seed.toString())
+        songOut.text = "Loaded from My songs. Tap “Check song”."
     }
 
     private fun loadSample() {
@@ -499,7 +508,7 @@ class MainActivity : Activity() {
             .show()
     }
 
-    private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+    internal fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
 
     private companion object {
         const val REQ_ABC = 1

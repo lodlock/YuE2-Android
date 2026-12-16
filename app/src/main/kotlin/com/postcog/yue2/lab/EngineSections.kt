@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.media.MediaPlayer
 import android.os.Build
 import android.os.SystemClock
+import android.provider.MediaStore
 import android.text.InputType
 import android.view.View
 import android.view.WindowManager
@@ -37,6 +38,7 @@ import kotlin.math.ceil
 class EngineSections(
     private val a: MainActivity,
     private val songInput: () -> SongInput,
+    private val loadSong: (SongRequest) -> Unit,
 ) {
     /** What section 2 holds; seed is null when it is not a whole number. */
     data class SongInput(val style: String, val lyrics: String, val cot: com.postcog.yue2.core.protocol.Cot, val seed: Long?, val abc: String)
@@ -61,7 +63,11 @@ class EngineSections(
     private lateinit var genOut: TextView
     private lateinit var linesOut: TextView
     private lateinit var resultRow: View
+    private lateinit var libraryCol: LinearLayout
+    private var libraryShown: List<String>? = null
+    private var libraryAll = false
     private var player: MediaPlayer? = null
+    private var playing: File? = null
     private val refresh: () -> Unit = { render() }
 
     fun build(col: LinearLayout) {
@@ -162,6 +168,11 @@ class EngineSections(
             a.button("Share audio") { shareResult { it.audio } },
             a.button("Share score (ABC)") { shareResult { it.score } },
         ).also { col.addView(it) }
+
+        col.addView(a.heading("5. My songs"))
+        col.addView(a.note("Every finished song is kept here until you delete it. “Use as base” loads its style, lyrics, " +
+            "score and seed back into section 2. Uninstalling the app removes these songs; “Save to Music” makes a copy that stays."))
+        libraryCol = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }.also { col.addView(it) }
     }
 
     fun onResume() { jobs.listen(refresh); render() }
@@ -234,6 +245,86 @@ class EngineSections(
         }
         linesOut.text = g?.lines?.joinToString("\n").orEmpty()
         resultRow.visibility = if (g?.result?.ok == true) View.VISIBLE else View.GONE
+        if (!running) renderLibrary()
+    }
+
+    // ---- My songs --------------------------------------------------------------------------
+
+    private fun renderLibrary(force: Boolean = false) {
+        val songs = jobs.library.list()
+        val ids = songs.map { it.id }
+        if (!force && ids == libraryShown) return
+        libraryShown = ids
+        libraryCol.removeAllViews()
+        if (songs.isEmpty()) libraryCol.addView(a.note("No songs yet."))
+        for (s in if (libraryAll) songs else songs.take(LIBRARY_FIRST)) {
+            val date = "${s.id.substring(0, 4)}-${s.id.substring(4, 6)}-${s.id.substring(6, 8)} ${s.id.substring(9, 11)}:${s.id.substring(11, 13)}"
+            val sec = s.seconds.toInt()
+            val details = listOfNotNull("%d:%02d".format(sec / 60, sec % 60), s.audio.extension,
+                s.info?.backbone?.removePrefix("YuE2-3B-")?.removeSuffix(".gguf"),
+                s.info?.let { if (it.endedItself) "ended itself" else "cut at the length cap" })
+            libraryCol.addView(TextView(a).apply {
+                text = listOfNotNull(date, s.info?.title).joinToString(" · ") + "\n" + details.joinToString(" · ")
+                setPadding(0, a.dp(10), 0, 0)
+            })
+            libraryCol.addView(a.row(
+                a.button("Play / stop") { playOrStop(s.audio) },
+                a.button("Use as base") { useAsBase(s.id) },
+                a.button("Save to Music") { saveToMusic(s) },
+                a.button("Share") { share(s.audio) },
+                a.button("Delete") { confirmDeleteSong(s.id, date) },
+            ))
+        }
+        if (songs.size > LIBRARY_FIRST) libraryCol.addView(a.button(
+            if (libraryAll) "Show fewer" else "Show all ${songs.size} songs") { libraryAll = !libraryAll; renderLibrary(force = true) })
+    }
+
+    private fun useAsBase(id: String) {
+        val base = jobs.library.base(id) ?: return a.toast("This song's inputs were not stored.")
+        android.app.AlertDialog.Builder(a)
+            .setMessage("Replace the style, lyrics, score and seed in section 2 with this song's?")
+            .setPositiveButton("Replace") { _, _ ->
+                loadSong(base.request)
+                base.durationSeconds?.let { durationIn.setText(ceil(it).toInt().toString()) }
+                diag.info("library.base", "song loaded as base", mapOf("id" to id))
+                a.toast("Loaded into section 2. Change what you like, then Generate.")
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun confirmDeleteSong(id: String, date: String) {
+        android.app.AlertDialog.Builder(a)
+            .setMessage("Delete the song from $date? This cannot be undone.")
+            .setPositiveButton("Delete") { _, _ ->
+                player?.release(); player = null
+                diag.info("library.delete", "song deleted", mapOf("id" to id, "ok" to jobs.library.delete(id)))
+                renderLibrary()
+            }
+            .setNegativeButton("Keep", null)
+            .show()
+    }
+
+    private fun saveToMusic(s: com.postcog.yue2.runtime.library.SongLibrary.SavedSong) {
+        if (Build.VERSION.SDK_INT < 29) return a.toast("Needs Android 10+; use Share instead")
+        val resolver = a.contentResolver
+        var uri: android.net.Uri? = null
+        try {
+            uri = resolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, android.content.ContentValues().apply {
+                put(MediaStore.Audio.Media.DISPLAY_NAME, "yue2-${s.id}.${s.audio.extension}")
+                put(MediaStore.Audio.Media.MIME_TYPE, mimeType(s.audio))
+                put(MediaStore.Audio.Media.RELATIVE_PATH, "Music/YuE2 Lab")
+                put(MediaStore.Audio.Media.IS_PENDING, 1)
+            })!!
+            resolver.openOutputStream(uri)!!.use { out -> s.audio.inputStream().use { it.copyTo(out) } }
+            resolver.update(uri, android.content.ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }, null, null)
+            diag.info("library.export", "saved to Music", mapOf("id" to s.id, "bytes" to s.audio.length()))
+            a.toast("Saved to Music/YuE2 Lab")
+        } catch (e: Exception) {
+            uri?.let { resolver.delete(it, null, null) }
+            diag.error("library.export", "could not save to Music", mapOf("id" to s.id, "error" to e.javaClass.simpleName))
+            a.toast("Could not save: ${e.message}")
+        }
     }
 
     private fun elapsed(start: Long): String {
@@ -349,15 +440,20 @@ class EngineSections(
             powerMode = powerMode(), npuSessions = sessions())
         diag.info("speed_test", "quick speed test", mapOf("cpu_threads" to threads, "device" to device().wire,
             "power_mode" to powerMode().wire, "npu_sessions" to sessions().wire, "backbone" to backbone().id))
-        val err = jobs.generate(req, opt, backbone(), ModelManifest.VAE_F32)
+        val err = jobs.generate(req, opt, backbone(), ModelManifest.VAE_F32, speedTest = true)
         if (err != null) genOut.text = "❌ $err"
         player?.release(); player = null
         render()
     }
 
-    private fun playOrStop() {
-        player?.let { it.release(); player = null; diag.info("playback", "stopped"); return }
-        val f = jobs.generation?.result?.audio ?: return
+    private fun playOrStop() = jobs.generation?.result?.audio?.let { playOrStop(it) } ?: Unit
+
+    /** Stops what is playing; starts [f] unless it was the one playing. */
+    private fun playOrStop(f: File) {
+        val was = playing.takeIf { player != null }
+        player?.let { it.release(); player = null; diag.info("playback", "stopped") }
+        if (was == f) return
+        playing = f
         try {
             player = MediaPlayer().apply {
                 setDataSource(f.absolutePath)
@@ -372,11 +468,17 @@ class EngineSections(
     }
 
     private fun shareResult(pick: (com.postcog.yue2.runtime.engine.EngineResult) -> File?) {
-        val f = jobs.generation?.result?.let(pick)?.takeIf { it.isFile } ?: return
+        share(jobs.generation?.result?.let(pick)?.takeIf { it.isFile } ?: return)
+    }
+
+    private fun mimeType(f: File) =
+        when (f.extension) { "mp3" -> "audio/mpeg"; "wav" -> "audio/wav"; "flac" -> "audio/flac"; else -> "text/plain" }
+
+    private fun share(f: File) {
         val uri = FileProvider.getUriForFile(a, "${a.packageName}.files", f)
         diag.info("share_output", "sharing output", mapOf("file" to f.name, "bytes" to f.length()))
         a.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
-            type = when (f.extension) { "mp3" -> "audio/mpeg"; "wav" -> "audio/wav"; "flac" -> "audio/flac"; else -> "text/plain" }
+            type = mimeType(f)
             putExtra(Intent.EXTRA_STREAM, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }, f.name))
@@ -397,5 +499,7 @@ class EngineSections(
         val THREADS = listOf(0, 4, 6, 8)
         /** Songs this long or longer get the charging-heat warning on Burst. */
         const val LONG_SONG_S = 90.0
+        /** Songs listed before "Show all". */
+        const val LIBRARY_FIRST = 8
     }
 }
