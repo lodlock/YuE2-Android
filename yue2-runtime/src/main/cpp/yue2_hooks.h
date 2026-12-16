@@ -10,15 +10,25 @@ inline int yue2_lm_head_window_rows = 0;
 // Split long VAE broadcast rows (patch yue2-vae-row-split); set for NPU jobs only.
 inline bool yue2_vae_row_split = false;
 
-// End a song with its score (patch yue2-end-push). Without it the end token of a song with a
-// supplied score had a probability around 1e-8 to 1e-5 in the outro, and the model went back to an
-// earlier chorus. From yue2_end_start (a music frame, after the last sung note) the token's score is raised,
-// and from yue2_end_score (the end of the score) raised more, and more each second. A phrase end,
-// where the model itself rates the token highest, is then where it is drawn. 0 turns it off.
-inline int yue2_end_start = 0;
-inline int yue2_end_score = 0;
+// End a song with its score (patch yue2-end-push). When the model finishes a song with a supplied
+// score by itself, it stops within about a second of the score's end. When it misses that moment it
+// runs on into an earlier chorus. So from yue2_end_start (a music frame, 0.6 s before the stop,
+// never before the last sung note) the end token's score is raised far enough to be
+// drawn where the model itself rates it best, and at yue2_end_stop it is the only choice.
+// Both 0: off. yue2_end_forced tells whether the last decision needed the push.
+inline int  yue2_end_start  = 0;
+inline int  yue2_end_stop   = 0;
+inline bool yue2_end_forced = false;
 inline float yue2_end_push(int frame) {
     if (yue2_end_start <= 0 || frame < yue2_end_start) return 0.0f;
-    if (frame < yue2_end_score) return 8.0f;
-    return 11.0f + 2.0f * (float) (frame - yue2_end_score) / 25.0f;
+    return frame < yue2_end_stop ? 10.0f : 1000.0f;
+}
+// Applies the push to one row of logits, where row[end] is the end token's.
+inline void yue2_apply_end_push(float * row, int n, int end, int frame) {
+    const float push = yue2_end_push(frame);
+    if (push <= 0.0f) return;
+    float top = row[0];
+    for (int i = 1; i < n; i++) if (row[i] > top) top = row[i];
+    yue2_end_forced = row[end] < top - 2.0f;
+    row[end] += push;
 }
