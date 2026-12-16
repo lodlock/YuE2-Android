@@ -138,7 +138,7 @@ public class Yue2EngineClient(private val context: Context, private val diag: Di
             "abc_chars" to (request.abc?.length ?: 0), "abc_sha256" to request.abc?.let(::sha256),
             "duration_s" to options.durationSeconds, "steps" to options.steps, "format" to options.outputFormat, "cpu_threads" to options.cpuThreads, "device" to options.device.wire, "power_mode" to options.powerMode.wire, "npu_sessions" to options.npuSessions.wire,
             "end_with_score" to options.endWithScore, "end_start_frame" to ending?.startFrame, "end_stop_frame" to ending?.stopFrame, "outro_start_frame" to ending?.outroStartFrame,
-            "outro_from_frame" to ending?.outroFromFrame, "rest_frames" to ending?.restFrames, "outro_abc_chars" to (ending?.outroRequest?.abc?.length ?: 0),
+            "outro_from_frame" to ending?.outroFromFrame, "rest_frames" to ending?.restFrames, "section_checks" to (ending?.sections?.size ?: 0), "outro_abc_chars" to (ending?.outroRequest?.abc?.length ?: 0),
             "max_seq" to maxSeq, "kv_mb_est" to EngineRequest.kvMegabytes(maxSeq),
             "model" to model.name, "model_bytes" to model.length(), "vae" to vae.name, "vae_bytes" to vae.length(),
         ))
@@ -179,7 +179,7 @@ public class Yue2EngineClient(private val context: Context, private val diag: Di
             putInt(EngineProtocol.KEY_END_START, ending?.startFrame ?: 0)
             putInt(EngineProtocol.KEY_END_STOP, ending?.stopFrame ?: 0)
             putInt(EngineProtocol.KEY_OUTRO_START, ending?.outroStartFrame ?: 0)
-            putString(EngineProtocol.KEY_OUTRO_REQUEST, ending?.outroRequest?.let { EngineRequest.toJson(it, options) } ?: "")
+            putString(EngineProtocol.KEY_OUTRO_REQUEST, ending?.redrawJson(options) ?: "")
             putInt(EngineProtocol.KEY_OUTRO_FROM, ending?.outroFromFrame ?: 0)
             putInt(EngineProtocol.KEY_REST, ending?.restFrames ?: 0)
         })

@@ -29,6 +29,7 @@
 #include "pipeline.h"
 #include "request.h"
 #include "sheetsage.h"
+#include "yue2_redraw_plan.h"
 #include "version.h"
 
 #define TAG "YuE2Engine"
@@ -216,7 +217,7 @@ static std::string generate(const std::string & request_json,
                             int                 end_start,
                             int                 end_stop,
                             int                 outro_start,
-                            const std::string & outro_json,
+                            const std::string & redraw_json,
                             int                 outro_from,
                             int                 rest_limit) {
     Yue2Request r;
@@ -297,17 +298,10 @@ static std::string generate(const std::string & request_json,
         return failure("configure", "could not read the backbone (tokenizer or config)");
     }
 
-    // The prompt for drawing a singing outro again: outro_json is the request cut to the last sung
-    // section and what follows it, whose music starts at frame outro_from.
-    Yue2Request outro_request;
-    request_init(&outro_request);
-    if (outro_start > 0 && !outro_json.empty() && cot_mode != YUE2_COT_OFF && request_parse_json(&outro_request, outro_json.c_str())) {
-        BPETokenizer *   tok    = store_bpe(store, model_path.c_str());
-        auto             encode = [tok](const std::string & s) { return bpe_encode(tok, s); };
-        std::vector<int> abc    = encode(outro_request.abc);
-        yue2_outro_prompt = yue2_build_prompt_ids(encode, cot_mode, outro_request.style, outro_request.lyrics, &abc);
-        yue2_outro_from   = outro_from;
-        fprintf(stderr, "[Ending] short outro prompt: %zu tokens, music from %.1f s\n", yue2_outro_prompt.size(), outro_from / 25.0);
+    // Prompts for checking the sections and for drawing a singing outro again
+    if (!redraw_json.empty() && cot_mode != YUE2_COT_OFF) {
+        BPETokenizer * tok = store_bpe(store, model_path.c_str());
+        yue2_load_redraw_plan(redraw_json, outro_from, cot_mode, [tok](const std::string & s) { return bpe_encode(tok, s); });
     }
 
     std::vector<Yue2Song> songs;
@@ -418,12 +412,12 @@ Java_com_postcog_yue2_runtime_engine_NativeEngine_nativeGenerate(JNIEnv * env, j
                                                                   jstring out_base, jint max_seq, jint cpu_threads,
                                                                   jstring device_mode, jint split_layer,
                                                                   jint end_start, jint end_stop, jint outro_start,
-                                                                  jstring outro_json, jint outro_from, jint rest_limit,
+                                                                  jstring redraw_json, jint outro_from, jint rest_limit,
                                                                   jobject listener) {
     return run_job(env, listener, (int) cpu_threads, [&] {
         return generate(jstr(env, request_json), jstr(env, model_path), jstr(env, vae_path), jstr(env, out_base),
                         (int) max_seq, jstr(env, device_mode), (int) split_layer, (int) end_start, (int) end_stop,
-                        (int) outro_start, jstr(env, outro_json), (int) outro_from, (int) rest_limit);
+                        (int) outro_start, jstr(env, redraw_json), (int) outro_from, (int) rest_limit);
     });
 }
 

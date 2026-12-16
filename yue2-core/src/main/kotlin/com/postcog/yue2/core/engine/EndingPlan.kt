@@ -3,6 +3,7 @@ package com.postcog.yue2.core.engine
 import com.postcog.yue2.core.Rational
 import com.postcog.yue2.core.abc.AbcException
 import com.postcog.yue2.core.abc.NativeAbc
+import com.postcog.yue2.core.diag.Json
 import com.postcog.yue2.core.protocol.SongRequest
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -26,12 +27,27 @@ public data class EndingPlan(
      */
     val outroRequest: SongRequest? = null,
     val outroFromFrame: Int = 0,
+    /** [outroRequest] with nothing left to sing in its last bars, for lyrics that end before the score's last note. */
+    val restedRequest: SongRequest? = null,
+    /** The sung sections, for checking that each one sings its own words; empty when score and lyrics do not pair up. */
+    val sections: List<SectionCheck> = emptyList(),
     /**
      * The longest rest in the score's vocal before its last note, at least [MIN_REST_SECONDS]. When a song goes
      * much longer than this without singing, the engine draws it again from there.
      */
     val restFrames: Int = 0,
 ) {
+    /** [outroRequest], [restedRequest] and [sections] for the engine (yue2_redraw_plan.h). */
+    public fun redrawJson(options: EngineOptions): String {
+        fun json(r: SongRequest?) = r?.let { EngineRequest.toJson(it, options) } ?: ""
+        return Json.write(linkedMapOf(
+            "outro" to json(outroRequest), "rested" to json(restedRequest),
+            "sections" to sections.map {
+                linkedMapOf("request" to json(it.request), "from" to it.fromFrame, "to" to it.toFrame, "back" to it.backFrame, "words" to it.words)
+            },
+        ))
+    }
+
     public companion object {
         /** How long the model gets to pick the moment: up to the score's end, or after a song sung to its end. */
         public const val WINDOW_SECONDS: Double = 0.6
@@ -75,7 +91,8 @@ public data class EndingPlan(
             return EndingPlan(
                 ceil(frames(start)).toInt(), floor(frames(stop)).toInt(), ceil(frames(outro)).toInt(),
                 short?.request, short?.let { ceil(frames(it.startSeconds)).toInt() } ?: 0,
-                ceil(frames(longestRest)).toInt(),
+                restFrames = ceil(frames(longestRest)).toInt(), restedRequest = short?.rested,
+                sections = SectionCheck.of(request, score),
             )
         }
     }

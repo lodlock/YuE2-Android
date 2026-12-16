@@ -1,11 +1,14 @@
 package com.postcog.yue2.core.engine
 
 import com.postcog.yue2.core.Samples
+import com.postcog.yue2.core.abc.AbcScore
+import com.postcog.yue2.core.abc.NativeAbc
 import com.postcog.yue2.core.protocol.Cot
 import com.postcog.yue2.core.protocol.SongRequest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class EndingPlanTest {
     // The sample: 8 bars of 4/4 at 88 bpm, 21.82 s, sung to the last beat
@@ -74,6 +77,38 @@ class EndingPlanTest {
         assertNull(EndingPlan.of(withOutro(4).copy(lyrics = Samples.LYRICS + "\n\n[Bridge]\nla\n\n[Verse]\nla"), o)!!.outroRequest)
         val unnamed = withOutro(4).let { it.copy(abc = it.abc!!.lines().filter { l -> !l.startsWith("%") }.joinToString("\n")) }
         assertNull(EndingPlan.of(unnamed, o)!!.outroRequest)
+    }
+
+    @Test fun leavesNothingToSingInTheLastBars() {
+        val p = EndingPlan.of(withOutro(4), EngineOptions(60.0))!!
+        val rested = NativeAbc.parse(p.restedRequest!!.abc!!)
+        val short = NativeAbc.parse(p.outroRequest!!.abc!!)
+        fun lastSung(s: AbcScore) = s.voice("Vocal").notes.maxOf { (it.onset + it.duration).toDouble() }
+        assertEquals(short.durationQuarters, rested.durationQuarters)
+        assertEquals(short.voice("Ins").notes, rested.voice("Ins").notes)
+        assertEquals(short.voices.values.map { it.chords }, rested.voices.values.map { it.chords })
+        assertTrue(lastSung(rested) <= 8.0 && lastSung(short) > 12.0) // two of the chorus's four bars at 2.7 s a bar
+        assertEquals(p.outroRequest!!.lyrics, p.restedRequest!!.lyrics)
+    }
+
+    @Test fun splitsTheSongIntoItsSungSections() {
+        val o = EngineOptions(90.0)
+        val p = EndingPlan.of(withOutro(4), o)!!
+        assertEquals(listOf(0, kotlin.math.ceil(4 * bar).toInt()), p.sections.map { it.fromFrame })
+        assertEquals(listOf(kotlin.math.ceil(4 * bar).toInt(), kotlin.math.ceil(8 * bar).toInt()), p.sections.map { it.toFrame })
+        assertEquals(listOf(0, 1), p.sections.map { it.words })
+        assertEquals(1, p.sections[0].backFrame)
+        assertEquals(listOf("[Verse]", "[Chorus]"), p.sections.map { it.request.lyrics.lines().first() })
+        p.sections.forEach { assertEquals(4, NativeAbc.parse(it.request.abc!!).measureCount) }
+        // A verse after the outro, now an interlude: drawn again from before the interlude; the same words share a number
+        val verse = Samples.ABC.substring(Samples.ABC.indexOf("% verse"), Samples.ABC.indexOf("% chorus"))
+        val longer = withOutro(4).let { it.copy(abc = it.abc + verse, lyrics = it.lyrics + "\n\n" + it.lyrics.substringBefore("[Chorus]")) }
+        val q = EndingPlan.of(longer, o)!!
+        assertEquals(listOf(0, 1, 0), q.sections.map { it.words })
+        assertEquals(kotlin.math.ceil(8 * bar - 12.5).toInt(), q.sections[2].backFrame)
+        // No one-to-one match between lyrics and score: no checks
+        assertTrue(EndingPlan.of(song.copy(lyrics = "[Verse]\nla"), o)!!.sections.isEmpty())
+        assertTrue(p.redrawJson(o).contains("\"sections\":[{"))
     }
 
     @Test fun offWhenItCannotApply() {
