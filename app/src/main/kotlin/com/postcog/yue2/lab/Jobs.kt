@@ -13,6 +13,7 @@ import com.postcog.yue2.core.protocol.SongRequest
 import com.postcog.yue2.runtime.engine.EngineListener
 import com.postcog.yue2.runtime.engine.EngineResult
 import com.postcog.yue2.runtime.engine.Yue2EngineClient
+import com.postcog.yue2.runtime.library.SongLibrary
 import com.postcog.yue2.runtime.models.ModelInstaller
 import java.io.File
 import java.text.SimpleDateFormat
@@ -28,6 +29,7 @@ import java.util.concurrent.Executors
 class Jobs(private val app: LabApp, private val diag: Diagnostics) {
     val installer = ModelInstaller(File(app.filesDir, "models"), diag)
     val outputs = File(app.filesDir, "outputs").apply { mkdirs() }
+    val library = SongLibrary(outputs)
     private val engine = Yue2EngineClient(app, diag)
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
@@ -110,7 +112,7 @@ class Jobs(private val app: LabApp, private val diag: Diagnostics) {
 
     // ---- Generation ------------------------------------------------------------------------
 
-    fun generate(request: SongRequest, options: EngineOptions, backbone: ModelAsset, vae: ModelAsset): String? {
+    fun generate(request: SongRequest, options: EngineOptions, backbone: ModelAsset, vae: ModelAsset, speedTest: Boolean = false): String? {
         if (generationRunning) return "a song is already being generated"
         if (transferRunning) return "wait for the model transfer to finish"
         if (!installer.installed(backbone)) return "${backbone.fileName} is not installed and verified"
@@ -134,6 +136,15 @@ class Jobs(private val app: LabApp, private val diag: Diagnostics) {
 
             override fun onFinished(result: EngineResult) {
                 generation = generation?.copy(stage = if (result.ok) "done" else "failed", result = result)
+                try {
+                    if (result.ok) library.record(stamp, SongLibrary.Info(
+                        title = if (speedTest) "Speed test" else request.style.trim().take(48), seconds = result.seconds,
+                        backbone = backbone.fileName, device = result.device.orEmpty(), steps = options.steps,
+                        endedItself = !result.truncated, speedTest = speedTest,
+                    )) else library.discardIfEmpty(stamp)
+                } catch (e: Exception) {
+                    diag.warn("library.record", "could not write the song's details", mapOf("id" to stamp, "error" to e.javaClass.simpleName))
+                }
                 changed()
                 KeepAliveService.stopIfIdle(app, this@Jobs)
             }

@@ -1,6 +1,87 @@
 # Agent handoff
 
-## Current state: milestone 4 (Hexagon NPU): build 21 short tests pass on the phone, one and two sessions; 190 s song done on one session, ending still not reached
+## Pick up here (updated 15 Dec 2026, evening)
+
+Read this section, then `DEVELOPMENT_INDEX.md`, `docs/BUGS.md`, `docs/ROADMAP.md` and
+`docs/TESTING.md`. Everything below this section is the evidence record, newest milestone first.
+
+**Branch:** `claude/vibrant-clarke-k5bcr7` (public repo). CI builds each push and replaces the
+`dev-latest` pre-release. Run #22 (`04da4a5`) failed once within seconds of starting the Gradle
+step and passed unchanged on re-run; the first failure's log was not read.
+
+**Rules from the owner**
+- Prefer MIT. geode (AGPL) is for reading only; never copy its code. Do not touch the Vesta repo.
+- Never log lyrics or ABC: only lengths, hashes and section names. Never commit the owner's songs,
+  inputs or the LODNARB reference document.
+- The repo is public: no local paths or details of anyone's computer in committed files.
+- Never fall back to another device silently. Do not mark untested rows as passed.
+- No AI attribution trailers in commits. Commit only when asked.
+- Phone: never uninstall `com.postcog.yue2` or install an APK signed with any key but
+  `keystore/dev-debug.jks` (the installed models would be lost); only builds with the Hexagon
+  backend. Ask before full-length songs; watch thermal status and cancel at "severe".
+- Keep this file current enough that any agent can continue from it.
+
+**Works now:** songs on the NPU with one or two sessions, FLAC, the song library.
+
+**In progress: the ending (Y-23).** After the song's last verse the model plays part of the
+outro, then jumps back to the last chorus, replays the two verses after it, and only then ends
+properly. Owner listened to the 190 s song: it sounds good, but that repeat is not in the song.
+What is established (owner's song, score end 162.64 s, outro = last 8 bars from 146.8 s):
+- With room to finish (360 s cap) the model ended by itself at 196.0 s, after one such repeat.
+- Host test with the real weights (Q5_K_M, CPU): keep the song's own tokens up to 146.8 s, then
+  resample the rest with different seeds, up to 172.6 s.
+
+  | Change | Ended by itself |
+  |---|---|
+  | none | 0 of 14 (P(end) mostly 1e-8 to 1e-5; a small peak near 154.5 s, where the outro's first 4 bars end) |
+  | no `[Outro]` tag in the lyrics | 0 of 4 |
+  | `% outro` comment before the second half of the outro | 0 of 1 so far |
+  | outro cut to 4 bars in the ABC | 1 of 4 |
+  | **end-token logit +8 from 150.8 s, +1 more per second past the score's end** | **5 of 5**: 163.0, 163.0, 169.2, 169.5, 170.2 s |
+
+- So resampling alone does not help and prompt changes barely do; the push on the end token does.
+  Nobody has listened to an ending made this way. An end after about 163 s may still contain the
+  start of the repeat, so a stronger push near the score's end is worth trying.
+
+**Next actions, in order**
+1. Build the push into the engine as a patch to yue2.cpp's `src/generate.h` (its own file in
+   `third_party/patches`, listed in `YUE2_SRC_PATCHES`): only for the semantic phase, only with a
+   supplied ABC, only when the duration cap lies past the score's end. Pass the score's nominal end
+   (`AbcScore.nominalSeconds` x 25 frames) through the JNI. Log an `[Ending]` line. Make it an
+   option in the app, on by default, so it can be compared.
+2. Have the owner listen to the result; tune the strength.
+3. A player with a position display and seek bar (owner's request: they cannot tell which second is
+   playing), and keep what a cancelled song had already produced, if it can be rendered.
+4. Y-26 (one and two sessions give different audio), Y-27 (pre-flight under-counts Q5_K_M), Y-22
+   (VAE ops on the CPU for long songs). Replace the 256 MB split working-space guess.
+5. Later: regenerate only a section of a saved song (yue2.cpp's `source_tokens` continuation; every
+   saved song keeps its tokens), BF16 backbone, OpenCL comparison, ADPF hints.
+
+**Needs the owner:** distribution clearance for the Hexagon DSP libraries (Qualcomm SDK terms;
+pending, does not block testing); a go-ahead for each further full-length song.
+
+**Build:** JDK 21, Android SDK with NDK 30.0.16248370 and CMake 4.1.2, `HEXAGON_SDK_ROOT` at Hexagon
+SDK 6.7.0.0 (Linux only; CI takes it from a pinned image), and `ninja` on the PATH (the SDK's CMake
+folder has one), or the Hexagon sub-builds fail to configure. Then `./gradlew test
+:app:assembleDebug`. Set `YUE2_BUILD_NUMBER` to at least the installed build's number, or Android
+refuses the update as a downgrade. Check that the APK holds four `libggml-htp-v*.so`.
+
+## Evidence: 360 s attempt and the song library (local builds, 15 Dec 2026)
+
+- **360 s, Q8_0, Sustained, two sessions (Automatic), charging over USB:** split layer 13. LM
+  1,046.5 / 833.3 MB, KV 728 / 840 MB, NAR 668.2 / 765.4 MB. LM matmuls 52 + 61 of 113 and NAR 55 + 61 of 116, none on
+  the CPU. Decode 58.4 ms/token; end token at step 4,900 (196.0 s). Thermal light at 220 s, moderate
+  at 362 s, **severe at 582 s** (40.5 °C): cancelled by rule at NAR step 29 of the first chunk. No
+  audio. Started at 31 °C, about 20 minutes after the previous full song.
+- **Song library:** `SongLibrary` (yue2-runtime) lists every folder under `files/outputs` that holds
+  audio; `info.json` adds the title, length, model and whether the song ended itself; older songs
+  get their length from their tokens. App section 5 "My songs": play/stop, use as base, save to
+  Music, share, delete. Diagnostics is now section 6. Checked on the phone: list (older songs included), play,
+  save to Music, delete, and use as base (inputs identical afterwards, by hash). Share from the
+  list and the new `info.json` have not been exercised on the phone yet.
+- Tests: 86 pass (5 new for the library). Uninstalling the app still removes the songs.
+
+## State: milestone 4 (Hexagon NPU): build 21 short tests pass on the phone, one and two sessions; 190 s song done on one session, ending still not reached
 
 - **Owner decision (15 Dec 2026):** "option 1": the public APK ships the Hexagon-built DSP
   libraries; distribution clearance is a separate row, still **pending** (ROADMAP, NOTICE).
@@ -157,8 +238,8 @@ Owner's song, 190 s, Q8_0, Sustained, one session (Automatic), 32 steps, chargin
 
 - LM 113/113 and NAR 116/116 matmuls on HTP0. The VAE logged two graph shapes: 13 splits (only
   COL2IM_1D on the CPU) and 77 splits (`ADDx14 COL2IM_1Dx6 MULx28` on the CPU), see Y-22.
-- The song did **not** end by itself: cut at 190 s (`truncated`), last 3 s faded. A chroma comparison
-  suggests about 156 to 180 s repeats 125 to 149 s. Nobody has listened to it.
+- The song did **not** end by itself: cut at 190 s (`truncated`), last 3 s faded. (It needed 196 s, see the 360 s attempt.) A chroma comparison
+  suggests about 156 to 180 s repeats 125 to 149 s; the owner heard the same.
 - 188 s failed at once on build 21: `prefix 3731 + budget 4700 + end exceeds context 8192` (Y-28).
   Fixed; a local build with the fix got past that check at 188 s (max_seq 10,240, prompt prefilled)
   and was then cancelled on purpose. No full song has run with the fix.
@@ -218,11 +299,11 @@ Owner's song, 190 s, Q8_0, Sustained, one session (Automatic), 32 steps, chargin
 
 | Row | State |
 |---|---|
-| Source tests | pass (81: the earlier set plus the Y-28 test, JDK 21) |
+| Source tests | pass (86, JDK 21) |
 | Native build | pass (local, NDK 30 + Hexagon SDK 6.7.0.1, patched ggml + yue2 src patches) |
-| APK build/signature | CI run #17 (`592772d`), #18 (`21f7fb5`), #19 (`8d7fc35`), #20 (`52423e4`), #21 (`a4c9e46`) pass |
-| Installed app | local build on top of `a4c9e46` with the Y-28 fix (Hexagon SDK, dev key) on OnePlus 15 |
-| Physical inference on NPU | pass (build 16): speed test 10.5 s; owner song 167 s at Q8_0 in 535 s; listening: no hiss, ending repeats then cuts. Build 21: speed test passes on one session (6.8–8.7 s) and two (6.7–8.4 s), every LM/NAR matmul on the NPU; 190 s at Q8_0 in 582 s on one session. Full song on two sessions not run; not listened to |
+| APK build/signature | CI run #17 (`592772d`), #18 (`21f7fb5`), #19 (`8d7fc35`), #20 (`52423e4`), #21 (`a4c9e46`), #22 (`04da4a5`, second attempt) pass |
+| Installed app | local build of `04da4a5` plus the song library (Hexagon SDK, dev key) on OnePlus 15 |
+| Physical inference on NPU | pass (build 16): speed test 10.5 s; owner song 167 s at Q8_0 in 535 s; listening: no hiss, ending repeats then cuts. Build 21: speed test passes on one session (6.8–8.7 s) and two (6.7–8.4 s), every LM/NAR matmul on the NPU; 190 s at Q8_0 in 582 s on one session. The owner listened to it: good sound, one unwanted repeat before the ending (Y-23). 360 s on two sessions: loaded and ran, cancelled at thermal severe |
 | Resource acceptance | not met yet: Sustained keeps thermal at moderate on 167 s; 6 min at Q8_0/fp16 does not fit one DSP session |
 | Distribution clearance (DSP libraries) | **pending** |
 | Integration acceptance (LODNARB) | not started |
@@ -373,20 +454,3 @@ Outside the repository the cloud session used these paths, all of them container
 temporary: the Android SDK at `/opt/android-sdk`, the Gradle cache in `~/.gradle`, and a scratch
 directory for upstream reference clones (YuE, geode for reading only, GenieX, quic/fastrpc,
 yue2.cpp, llama.cpp docs) and the fixture generator script. Nothing was written to the Vesta repository.
-
-## Blocked / needs the owner
-
-1. Distribution clearance for the Hexagon DSP libraries (Qualcomm SDK terms); pending, does not
-   block testing.
-2. Go-ahead for the 360 s song on two sessions, given that 190 s reached thermal "moderate".
-3. Optional: the owner's MP3 of the build 16 song, if they choose to share it, to locate where
-   the repeat starts (never committed).
-
-## Next action
-
-1. Y-23: the model repeats past the score's end even with room to finish; try an outro in the
-   lyrics and ABC. With the owner's go-ahead: 360 s on two sessions, watching thermal status. Find the cause of Y-26 (compare token ids, then
-   NAR latents, One against Two); fix Y-27.
-2. Replace the 256 MB split working-space guess with measured compute-buffer sizes.
-3. Then: BF16 backbone (7.17 GB) in the manifest with its hash; OpenCL GPU backend comparison;
-   ADPF hint experiment.
