@@ -25,6 +25,8 @@ public data class EngineOptions(
     val powerMode: NpuPowerMode = NpuPowerMode.BURST,
     /** One or two NPU sessions; see [NpuSessions]. Ignored on the CPU. */
     val npuSessions: NpuSessions = NpuSessions.AUTO,
+    /** Help a song with a supplied score end where the score ends; see [EndingPlan]. */
+    val endWithScore: Boolean = true,
 ) {
     init {
         require(durationSeconds > 0 && durationSeconds <= 600) { "duration must be in (0, 600] seconds" }

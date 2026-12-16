@@ -12,13 +12,15 @@ public class Harness {
         int steps = Integer.parseInt(a[5]);
         long cancelAfterMs = a.length > 6 ? Long.parseLong(a[6]) : -1;
         SongRequest req = new SongRequest(Samples.STYLE, Samples.LYRICS, Cot.FULL, 831001L, Samples.ABC, null, "song");
-        EngineOptions opt = new EngineOptions(duration, steps, "mp3", 2, ComputeDevice.AUTO, NpuPowerMode.BURST, NpuSessions.AUTO);
+        EngineOptions opt = new EngineOptions(duration, steps, "mp3", 2, ComputeDevice.AUTO, NpuPowerMode.BURST, NpuSessions.AUTO, true);
+        EndingPlan end = EndingPlan.Companion.of(req, opt);
         String json = EngineRequest.INSTANCE.toJson(req, opt);
         int maxSeq = EngineRequest.INSTANCE.maxSeq(req, opt);
         System.out.println("version=" + NativeEngine.nativeVersion() + " max_seq=" + maxSeq);
         if (cancelAfterMs > 0) new Thread(() -> { try { Thread.sleep(cancelAfterMs); } catch (Exception e) {} NativeEngine.nativeCancel(); }).start();
         long t0 = System.currentTimeMillis();
-        String res = NativeEngine.nativeGenerate(json, a[1], a[2], a[3], maxSeq, 2, "auto", a.length > 7 ? Integer.parseInt(a[7]) : 0, line -> {
+        String res = NativeEngine.nativeGenerate(json, a[1], a[2], a[3], maxSeq, 2, "auto", a.length > 7 ? Integer.parseInt(a[7]) : 0,
+            end == null ? 0 : end.getStartFrame(), end == null ? 0 : end.getScoreEndFrame(), line -> {
             String s = new String(line, StandardCharsets.UTF_8);
             EngineProgress p = EngineProgressParser.INSTANCE.parse(s);
             System.out.println(String.format("%7.1fs | %-9s | %s", (System.currentTimeMillis() - t0) / 1000.0, p == null ? "" : p.getStage().name(), s));

@@ -3,7 +3,6 @@ package com.postcog.yue2.lab
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.media.MediaPlayer
 import android.os.Build
 import android.os.SystemClock
 import android.provider.MediaStore
@@ -58,6 +57,7 @@ class EngineSections(
     private lateinit var deviceSpinner: Spinner
     private lateinit var powerSpinner: Spinner
     private lateinit var sessionsSpinner: Spinner
+    private lateinit var endBox: android.widget.CheckBox
     private lateinit var estimateOut: TextView
     private lateinit var progress: ProgressBar
     private lateinit var genOut: TextView
@@ -66,8 +66,6 @@ class EngineSections(
     private lateinit var libraryCol: LinearLayout
     private var libraryShown: List<String>? = null
     private var libraryAll = false
-    private var player: MediaPlayer? = null
-    private var playing: File? = null
     private val refresh: () -> Unit = { render() }
 
     fun build(col: LinearLayout) {
@@ -152,6 +150,12 @@ class EngineSections(
             a.button("Estimate memory") { estimate() },
         ))
         estimateOut = a.note("").also { col.addView(it) }
+        endBox = android.widget.CheckBox(a).apply {
+            text = "End the song with the score"
+            isChecked = prefs.getBoolean("end_with_score", true)
+        }.also { col.addView(it) }
+        col.addView(a.note("For a song with your own ABC: after the last sung note, helps the model finish instead of going " +
+            "back to an earlier chorus. Needs a duration longer than the score; “Use score length” sets one."))
         col.addView(a.row(
             a.button("Generate") { generate() },
             a.button("Quick speed test") { speedTest() },
@@ -182,6 +186,7 @@ class EngineSections(
             .putString("backbone", backbone().id)
             .putString("duration", durationIn.text.toString())
             .putString("steps", stepsIn.text.toString())
+            .putBoolean("end_with_score", endBox.isChecked)
             .putString("format", FORMATS[formatSpinner.selectedItemPosition])
             .putInt("threads", THREADS[threadsSpinner.selectedItemPosition])
             .putString("device", device().wire)
@@ -189,7 +194,7 @@ class EngineSections(
             .putString("npu_sessions", sessions().wire)
             .apply()
     }
-    fun onDestroy() { player?.release(); player = null }
+    fun onDestroy() = a.player.stop()
 
     private fun labelled(label: String, v: View) = LinearLayout(a).apply {
         orientation = LinearLayout.VERTICAL
@@ -268,7 +273,7 @@ class EngineSections(
                 setPadding(0, a.dp(10), 0, 0)
             })
             libraryCol.addView(a.row(
-                a.button("Play / stop") { playOrStop(s.audio) },
+                a.button("Play / stop") { a.player.toggle(s.audio) },
                 a.button("Use as base") { useAsBase(s.id) },
                 a.button("Save to Music") { saveToMusic(s) },
                 a.button("Share") { share(s.audio) },
@@ -297,7 +302,7 @@ class EngineSections(
         android.app.AlertDialog.Builder(a)
             .setMessage("Delete the song from $date? This cannot be undone.")
             .setPositiveButton("Delete") { _, _ ->
-                player?.release(); player = null
+                a.player.stop()
                 diag.info("library.delete", "song deleted", mapOf("id" to id, "ok" to jobs.library.delete(id)))
                 renderLibrary()
             }
@@ -349,6 +354,7 @@ class EngineSections(
             device = device(),
             powerMode = powerMode(),
             npuSessions = sessions(),
+            endWithScore = endBox.isChecked,
         )
     } catch (e: Exception) {
         genOut.text = "❌ Duration must be 1–600 seconds and steps 1–200."
@@ -428,7 +434,7 @@ class EngineSections(
             genOut.text = "❌ $err"
             diag.warn("generate", "not started", mapOf("reason" to err))
         }
-        player?.release(); player = null
+        a.player.stop()
         render()
     }
 
@@ -442,30 +448,11 @@ class EngineSections(
             "power_mode" to powerMode().wire, "npu_sessions" to sessions().wire, "backbone" to backbone().id))
         val err = jobs.generate(req, opt, backbone(), ModelManifest.VAE_F32, speedTest = true)
         if (err != null) genOut.text = "❌ $err"
-        player?.release(); player = null
+        a.player.stop()
         render()
     }
 
-    private fun playOrStop() = jobs.generation?.result?.audio?.let { playOrStop(it) } ?: Unit
-
-    /** Stops what is playing; starts [f] unless it was the one playing. */
-    private fun playOrStop(f: File) {
-        val was = playing.takeIf { player != null }
-        player?.let { it.release(); player = null; diag.info("playback", "stopped") }
-        if (was == f) return
-        playing = f
-        try {
-            player = MediaPlayer().apply {
-                setDataSource(f.absolutePath)
-                setOnCompletionListener { release(); player = null }
-                prepare(); start()
-            }
-            diag.info("playback", "playing", mapOf("bytes" to f.length(), "format" to f.extension))
-        } catch (e: Exception) {
-            diag.error("playback", "could not play", mapOf("error" to e.toString()))
-            genOut.text = "❌ Could not play: ${e.message}"
-        }
-    }
+    private fun playOrStop() { jobs.generation?.result?.audio?.let { a.player.toggle(it) } }
 
     private fun shareResult(pick: (com.postcog.yue2.runtime.engine.EngineResult) -> File?) {
         share(jobs.generation?.result?.let(pick)?.takeIf { it.isFile } ?: return)

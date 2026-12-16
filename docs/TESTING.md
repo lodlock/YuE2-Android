@@ -98,6 +98,14 @@ Ideally not while charging, so heat readings compare fairly.
    say it fits two sessions. Then generate it (Sustained). This is the 6-minute Q8_0 case.
 6. Copy the log after each run.
 
+## What to test (ending)
+
+1. Section 4: leave **End the song with the score** ticked, tap **Use score length**, and generate a
+   song that has your own ABC. The log has an `[Ending] ending with the score` line and, if it
+   worked, `[Ending] the model ended the song itself at ... s`, close to the score's length.
+2. Listen to the last 20 seconds with the player at the bottom of the screen: does it finish
+   without going back to the last chorus, and does the last note sound finished?
+
 ## What to test (My songs)
 
 Every finished song is kept in section 5, **My songs**, until you delete it.

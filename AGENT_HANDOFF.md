@@ -5,8 +5,18 @@
 Read this section, then `DEVELOPMENT_INDEX.md`, `docs/BUGS.md`, `docs/ROADMAP.md` and
 `docs/TESTING.md`. Everything below this section is the evidence record, newest milestone first.
 
-**Branch:** `claude/vibrant-clarke-k5bcr7` (public repo). CI builds each push and replaces the
-`dev-latest` pre-release. Run #22 (`04da4a5`) failed once within seconds of starting the Gradle
+**Branch:** `claude/vibrant-clarke-k5bcr7` (public repo). A push does **not** build or
+publish by itself (owner's decision, to save CI minutes).
+- Working where the project can be built locally: build there, install over adb, and do not use CI.
+  The owner decides when a build deserves a release.
+- Working in the cloud, or when the owner needs an APK to download: push a commit with `[apk]` in its
+  message (an empty commit will do: `git commit --allow-empty -m "Test build [apk]"`). CI then runs the
+  tests, builds with the NPU backend and replaces the public `dev-latest` pre-release. Only the last
+  commit of a push is looked at. Use it when there is something to test, not for every change.
+- Local builds: set `YUE2_BUILD_NUMBER` to the installed build's number, not higher than the latest CI
+  run number, or the phone will refuse the next CI build as a downgrade.
+
+Run #22 (`04da4a5`) failed once within seconds of starting the Gradle
 step and passed unchanged on re-run; the first failure's log was not read.
 
 **Rules from the owner**
@@ -21,40 +31,40 @@ step and passed unchanged on re-run; the first failure's log was not read.
   backend. Ask before full-length songs; watch thermal status and cancel at "severe".
 - Keep this file current enough that any agent can continue from it.
 
-**Works now:** songs on the NPU with one or two sessions, FLAC, the song library.
+**Works now:** songs on the NPU with one or two sessions, FLAC, the song library, the player bar.
 
-**In progress: the ending (Y-23).** After the song's last verse the model plays part of the
-outro, then jumps back to the last chorus, replays the two verses after it, and only then ends
-properly. Owner listened to the 190 s song: it sounds good, but that repeat is not in the song.
-What is established (owner's song, score end 162.64 s, outro = last 8 bars from 146.8 s):
+**In progress: the ending (Y-23). Built, host-tested, not yet heard.** After the last verse the model
+plays part of the outro, then jumps back to the last chorus, replays the two verses after it, and
+only then ends properly. The owner listened to the 190 s song: it sounds good, but that repeat is not in the song.
 - With room to finish (360 s cap) the model ended by itself at 196.0 s, after one such repeat.
-- Host test with the real weights (Q5_K_M, CPU): keep the song's own tokens up to 146.8 s, then
-  resample the rest with different seeds, up to 172.6 s.
+- The fix: `third_party/patches/yue2-end-push.patch` + `yue2_end_push` in `yue2_hooks.h` raise the
+  end token's logit by 8 from the last sung note of the supplied ABC (at most 16 s before the score's end),
+  and by 11 plus 2 per second from the score's end. `EndingPlan` (yue2-core) computes the two frames; off
+  without an ABC, when the cap is not past the score's end, or when the app's "End the song with
+  the score" box is unticked (`EngineOptions.endWithScore`, on by default). Log: an `[Ending] ending
+  with the score` line and `end_start_frame` / `end_score_frame` in `engine.request`.
+- Host test (`tools/host-harness/ending_probe.cpp`, real Q5_K_M weights, CPU): keep the owner's song's own tokens
+  up to the outro at 146.8 s, draw the rest again with different seeds up to 172.6 s. Score end 162.64 s.
 
   | Change | Ended by itself |
   |---|---|
-  | none | 0 of 14 (P(end) mostly 1e-8 to 1e-5; a small peak near 154.5 s, where the outro's first 4 bars end) |
+  | none | 0 of 14 (the model's own P(end) is mostly 1e-8 to 1e-5) |
   | no `[Outro]` tag in the lyrics | 0 of 4 |
-  | `% outro` comment before the second half of the outro | 0 of 1 so far |
+  | `% outro` comment before the second half of the outro | 0 of 2 |
   | outro cut to 4 bars in the ABC | 1 of 4 |
-  | **end-token logit +8 from 150.8 s, +1 more per second past the score's end** | **5 of 5**: 163.0, 163.0, 169.2, 169.5, 170.2 s |
+  | +8, then +1 per second past the score's end | 5 of 5, at +0.4 to +7.5 s |
+  | **+8, then +11 and +2 per second (what the app uses)** | **10 of 10, at 0.0 to +3.1 s** |
 
-- So resampling alone does not help and prompt changes barely do; the push on the end token does.
-  Nobody has listened to an ending made this way. An end after about 163 s may still contain the
-  start of the repeat, so a stronger push near the score's end is worth trying.
+- Open: nobody has heard an ending made this way. The model's end may come without a closing
+  flourish, or a second or two into the repeat; only one song was tested.
 
 **Next actions, in order**
-1. Build the push into the engine as a patch to yue2.cpp's `src/generate.h` (its own file in
-   `third_party/patches`, listed in `YUE2_SRC_PATCHES`): only for the semantic phase, only with a
-   supplied ABC, only when the duration cap lies past the score's end. Pass the score's nominal end
-   (`AbcScore.nominalSeconds` x 25 frames) through the JNI. Log an `[Ending]` line. Make it an
-   option in the app, on by default, so it can be compared.
-2. Have the owner listen to the result; tune the strength.
-3. A player with a position display and seek bar (owner's request: they cannot tell which second is
-   playing), and keep what a cancelled song had already produced, if it can be rendered.
-4. Y-26 (one and two sessions give different audio), Y-27 (pre-flight under-counts Q5_K_M), Y-22
+1. Full song on the phone with the push (ask first), then the owner listens to the ending. Tune
+   `yue2_end_push` from that.
+2. Keep what a cancelled song had already produced, if it can be rendered.
+3. Y-26 (one and two sessions give different audio), Y-27 (pre-flight under-counts Q5_K_M), Y-22
    (VAE ops on the CPU for long songs). Replace the 256 MB split working-space guess.
-5. Later: regenerate only a section of a saved song (yue2.cpp's `source_tokens` continuation; every
+4. Later: regenerate only a section of a saved song (yue2.cpp's `source_tokens` continuation; every
    saved song keeps its tokens), BF16 backbone, OpenCL comparison, ADPF hints.
 
 **Needs the owner:** distribution clearance for the Hexagon DSP libraries (Qualcomm SDK terms;
@@ -77,9 +87,10 @@ refuses the update as a downgrade. Check that the APK holds four `libggml-htp-v*
   audio; `info.json` adds the title, length, model and whether the song ended itself; older songs
   get their length from their tokens. App section 5 "My songs": play/stop, use as base, save to
   Music, share, delete. Diagnostics is now section 6. Checked on the phone: list (older songs included), play,
-  save to Music, delete, and use as base (inputs identical afterwards, by hash). Share from the
-  list and the new `info.json` have not been exercised on the phone yet.
-- Tests: 86 pass (5 new for the library). Uninstalling the app still removes the songs.
+  save to Music, delete, and use as base (inputs identical afterwards, by hash). `info.json` is
+  written for new jobs. Share from the list has not been exercised.
+- **Player bar** (`PlayerBar.kt`, bottom of the screen): position, seek, pause/resume and close checked on the phone.
+- Tests: 89 pass (5 new for the library, 3 for `EndingPlan`). Uninstalling the app still removes the songs.
 
 ## State: milestone 4 (Hexagon NPU): build 21 short tests pass on the phone, one and two sessions; 190 s song done on one session, ending still not reached
 
@@ -299,10 +310,10 @@ Owner's song, 190 s, Q8_0, Sustained, one session (Automatic), 32 steps, chargin
 
 | Row | State |
 |---|---|
-| Source tests | pass (86, JDK 21) |
+| Source tests | pass (89, JDK 21) |
 | Native build | pass (local, NDK 30 + Hexagon SDK 6.7.0.1, patched ggml + yue2 src patches) |
 | APK build/signature | CI run #17 (`592772d`), #18 (`21f7fb5`), #19 (`8d7fc35`), #20 (`52423e4`), #21 (`a4c9e46`), #22 (`04da4a5`, second attempt) pass |
-| Installed app | local build of `04da4a5` plus the song library (Hexagon SDK, dev key) on OnePlus 15 |
+| Installed app | local build of `3a15d21` plus the player bar and the end push (Hexagon SDK, dev key) on OnePlus 15 |
 | Physical inference on NPU | pass (build 16): speed test 10.5 s; owner song 167 s at Q8_0 in 535 s; listening: no hiss, ending repeats then cuts. Build 21: speed test passes on one session (6.8–8.7 s) and two (6.7–8.4 s), every LM/NAR matmul on the NPU; 190 s at Q8_0 in 582 s on one session. The owner listened to it: good sound, one unwanted repeat before the ending (Y-23). 360 s on two sessions: loaded and ran, cancelled at thermal severe |
 | Resource acceptance | not met yet: Sustained keeps thermal at moderate on 167 s; 6 min at Q8_0/fp16 does not fit one DSP session |
 | Distribution clearance (DSP libraries) | **pending** |
