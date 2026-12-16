@@ -106,6 +106,12 @@ Ideally not while charging, so heat readings compare fairly.
 2. Listen to the last 20 seconds with the player at the bottom of the screen: does it finish
    without going back to the last chorus, and does the last note sound finished?
 
+Outro redraw (not yet run on the phone): use a song with your own ABC, `% section` comments, matching
+`[Section]` lyrics and an instrumental outro of at least 4 s. The log shows `[Ending] short outro prompt`. If the
+model sings in the outro it adds `singing in the instrumental outro ... drawing again` (with the try number) and
+`outro drawn again ... put back in memory`. Listen for: no singing after the last line, a smooth
+join about 4 s before the last sung note, and a full outro.
+
 ## What to test (My songs)
 
 Every finished song is kept in section 5, **My songs**, until you delete it.

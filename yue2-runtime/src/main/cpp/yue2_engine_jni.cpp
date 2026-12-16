@@ -213,7 +213,10 @@ static std::string generate(const std::string & request_json,
                             const std::string & device_mode,
                             int                 split_layer,
                             int                 end_start,
-                            int                 end_stop) {
+                            int                 end_stop,
+                            int                 outro_start,
+                            const std::string & outro_json,
+                            int                 outro_from) {
     Yue2Request r;
     request_init(&r);
     if (!request_parse_json(&r, request_json.c_str())) return failure("request", "request JSON rejected by yue2.cpp");
@@ -273,6 +276,10 @@ static std::string generate(const std::string & request_json,
     yue2_end_start = end_start;
     yue2_end_stop = end_stop;
     yue2_end_forced = false;
+    yue2_outro_begin(outro_start);
+    if (outro_start > 0) {
+        fprintf(stderr, "[Ending] the score has no singing from %.1f s: an outro that sings is drawn again\n", outro_start / 25.0);
+    }
     if (end_start > 0) {
         fprintf(stderr, "[Ending] ending with the score: the end token is raised from %.2f s, and the song stops by %.2f s\n",
                 end_start / 25.0, end_stop / 25.0);
@@ -286,6 +293,19 @@ static std::string generate(const std::string & request_json,
     if (!pipeline_configure(&pipeline, model_path.c_str(), vae_path.c_str(), params)) {
         store_free(store);
         return failure("configure", "could not read the backbone (tokenizer or config)");
+    }
+
+    // The prompt for drawing a singing outro again: outro_json is the request cut to the last sung
+    // section and what follows it, whose music starts at frame outro_from.
+    Yue2Request outro_request;
+    request_init(&outro_request);
+    if (outro_start > 0 && !outro_json.empty() && cot_mode != YUE2_COT_OFF && request_parse_json(&outro_request, outro_json.c_str())) {
+        BPETokenizer *   tok    = store_bpe(store, model_path.c_str());
+        auto             encode = [tok](const std::string & s) { return bpe_encode(tok, s); };
+        std::vector<int> abc    = encode(outro_request.abc);
+        yue2_outro_prompt = yue2_build_prompt_ids(encode, cot_mode, outro_request.style, outro_request.lyrics, &abc);
+        yue2_outro_from   = outro_from;
+        fprintf(stderr, "[Ending] short outro prompt: %zu tokens, music from %.1f s\n", yue2_outro_prompt.size(), outro_from / 25.0);
     }
 
     std::vector<Yue2Song> songs;
@@ -340,7 +360,8 @@ Java_com_postcog_yue2_runtime_engine_NativeEngine_nativeGenerate(JNIEnv * env, j
                                                                   jstring model_path, jstring vae_path,
                                                                   jstring out_base, jint max_seq, jint cpu_threads,
                                                                   jstring device_mode, jint split_layer,
-                                                                  jint end_start, jint end_stop,
+                                                                  jint end_start, jint end_stop, jint outro_start,
+                                                                  jstring outro_json, jint outro_from,
                                                                   jobject listener) {
     if (g_busy.exchange(true)) return env->NewStringUTF(failure("busy", "a generation is already running").c_str());
     g_cancel = false;
@@ -356,7 +377,8 @@ Java_com_postcog_yue2_runtime_engine_NativeEngine_nativeGenerate(JNIEnv * env, j
     std::string result;
     try {
         result = generate(jstr(env, request_json), jstr(env, model_path), jstr(env, vae_path), jstr(env, out_base),
-                          (int) max_seq, jstr(env, device_mode), (int) split_layer, (int) end_start, (int) end_stop);
+                          (int) max_seq, jstr(env, device_mode), (int) split_layer, (int) end_start, (int) end_stop, (int) outro_start,
+                          jstr(env, outro_json), (int) outro_from);
     } catch (const std::bad_alloc &) {
         result = failure("memory", "out of memory (std::bad_alloc)");
     } catch (const std::exception & e) {

@@ -1,6 +1,6 @@
 # Agent handoff
 
-## Pick up here (updated 15 Dec 2026, evening)
+## Pick up here (updated 16 Dec 2026)
 
 Read this section, then `DEVELOPMENT_INDEX.md`, `docs/BUGS.md`, `docs/ROADMAP.md` and
 `docs/TESTING.md`. Everything below this section is the evidence record, newest milestone first.
@@ -61,6 +61,40 @@ heard the 165.2 s song: instrumental outro, then the chorus came back at 2:42 an
   YuE2 output (16 Dec). The model is CC BY-NC and this repo MIT: keep the detector in its own file with its
   origin stated. The owner may change the repo's licence later, wants one as compatible with
   others as possible, and has parked that decision.
+- **Redraw an outro that sings (built locally, 93 tests pass, host-tested on GPU; NOT on the phone
+  yet):** `yue2_outro.h`, `yue2_sung_table.h`, patch `yue2-end-push`, `EndingPlan.outroStartFrame`,
+  `OutroRequest` (yue2-core). The table scores each music code as sung or instrumental: a linear probe on
+  the token embeddings, trained on 139 synthetic songs (none of the owner's), labelled by speech
+  recognition. Held-out AUC 0.97 over 2 s. When the outro sings, the music is cut back 4 s (then 2, 6)
+  before the last sung note and drawn again with a **short memory**: the prompt holds only the last sung
+  section and what follows (score and lyrics, cut by `OutroRequest` at the `% section` comments), and the
+  music from that section on. Up to 12 tries. Then the whole song is fed back into the KV cache in parts of 1,024
+  tokens, because the acoustic stage reads it. Without a usable cut (no section comments, lyrics that do not match)
+  it redraws with the whole song in memory, which works far less often.
+  Fresh full songs with the owner's original lyrics (GPU, Q5_K_M; 8 of 10 sang in the outro
+  with no redraw), judged by speech recognition:
+
+  | Redraw | Songs singing in the outro | Full outro kept |
+  |---|---|---|
+  | whole song in memory, from the last sung note, 24 tries | 0 of 10 | 3 of 10 (the rest stopped at 147 s) |
+  | same, also lowering "sung" tokens | **7 of 10** (it fooled the detector; dropped) | 3 of 10 |
+  | whole song in memory, later tries 2, 4, 8 s earlier | 0 of 10 | 5 of 10 |
+  | **short memory (current code)** | 1 of 20 (final second, seed 8) | 20 of 20 (19 with one redraw), but see below |
+
+  **The owner listened to 3 of those 20 (seeds 0, 8, 9), so the last row is too kind:**
+  - seed 0: the last sung word is held and changes notes (the redraw sings the end of the line again).
+  - seed 8: good, but the final second sings a few words. The recogniser had reported them and they
+    were wrongly put down as an artefact. The detector averages 2 s, so it cannot see singing that starts this late.
+  - seed 9: the last verse is lost. This take was already about one section behind by 80 s (34 % of the
+    lyrics sung, 50 % in the others), and the cut at the score's last sung note removed words still to come. The outro itself is good.
+  - Owner's idea to test next: mark the outro as another instrumental block (`[Interlude]`,
+    `[Instrumental Break]`) instead of `[Outro]`.
+  The detector was right to reject: 14 of 15 rejected outros had words in them.
+  Single redraws judged by the detector: whole memory 5 of 120 clean; short memory from the last sung note
+  53 of 120; short memory from 4 s earlier 105 of 120. The last two verses as memory failed every
+  try in one of the ten songs, so use the last section only.
+  Only this one song was tested end to end. Phone cost is an estimate: about 10 s per redraw plus about 13 s to
+  put the song back.
 - Host tests run about 20 times faster on an NVIDIA GPU: configure `tools/host-harness` with
   `-DGGML_CUDA=ON`.
 
@@ -95,8 +129,9 @@ only then ends properly. The owner listened to the 190 s song: it sounds good, b
 - Open: nobody has heard it yet, and only one song was tested.
 
 **Next actions, in order**
-1. Ending: install the new rule on the phone and make the owner's song (ask first), then the
-   redraw-on-singing idea described above.
+1. Ending: install the local build on the phone and make the owner's song (ask first). Look for the `[Ending]`
+   lines, the time of each redraw and of putting the song back, and any NPU memory failure there; the
+   owner listens to the outro and to the join before the last sung note.
 2. Keep what a cancelled song had already produced, if it can be rendered.
 3. Y-26 (one and two sessions give different audio), Y-27 (pre-flight under-counts Q5_K_M), Y-22
    (VAE ops on the CPU for long songs). Replace the 256 MB split working-space guess.

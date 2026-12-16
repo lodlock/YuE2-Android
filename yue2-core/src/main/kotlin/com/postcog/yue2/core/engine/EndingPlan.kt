@@ -14,7 +14,19 @@ import kotlin.math.floor
  * score so it is drawn at the next good moment, and at [stopFrame] the song ends in any case
  * (patch yue2-end-push). Both come from the score, so they fit any tempo and length.
  */
-public data class EndingPlan(val startFrame: Int, val stopFrame: Int) {
+public data class EndingPlan(
+    val startFrame: Int,
+    val stopFrame: Int,
+    /** Where the score stops singing for good, when at least [MIN_OUTRO_SECONDS] follow; else 0. */
+    val outroStartFrame: Int = 0,
+    /**
+     * The request cut to its last sung section and what follows, for drawing a singing outro again
+     * without an earlier chorus in the model's memory, and the frame where that section starts.
+     * Null when the score or the lyrics cannot be cut there ([OutroRequest]).
+     */
+    val outroRequest: SongRequest? = null,
+    val outroFromFrame: Int = 0,
+) {
     public companion object {
         /** How long the model gets to pick the moment: up to the score's end, or after a song sung to its end. */
         public const val WINDOW_SECONDS: Double = 0.6
@@ -26,6 +38,9 @@ public data class EndingPlan(val startFrame: Int, val stopFrame: Int) {
          */
         public const val MAX_SILENCE_SECONDS: Double = 4.0
         public const val RING_SECONDS: Double = 1.2
+
+        /** A shorter outro is not checked for singing (the engine needs 2.5 s to notice it). */
+        public const val MIN_OUTRO_SECONDS: Double = 4.0
 
         /** Null when off, without a score, or when the length cap comes before the score's end. */
         public fun of(request: SongRequest, options: EngineOptions): EndingPlan? {
@@ -41,7 +56,13 @@ public data class EndingPlan(val startFrame: Int, val stopFrame: Int) {
             val close = if (end - lastWritten <= MAX_SILENCE_SECONDS) minOf(end, lastWritten + RING_SECONDS) else end
             val start = maxOf(lastSung, close - WINDOW_SECONDS).coerceAtMost(end)
             val stop = maxOf(close, start + WINDOW_SECONDS)
-            return EndingPlan(ceil(start * EngineRequest.FRAME_RATE).toInt(), floor(stop * EngineRequest.FRAME_RATE).toInt())
+            val outro = if (stop - lastSung >= MIN_OUTRO_SECONDS) lastSung else 0.0
+            fun frames(s: Double) = s * EngineRequest.FRAME_RATE
+            val short = if (outro > 0) OutroRequest.of(request, score, lastSung) else null
+            return EndingPlan(
+                ceil(frames(start)).toInt(), floor(frames(stop)).toInt(), ceil(frames(outro)).toInt(),
+                short?.request, short?.let { ceil(frames(it.startSeconds)).toInt() } ?: 0,
+            )
         }
     }
 }

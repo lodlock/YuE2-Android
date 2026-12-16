@@ -20,6 +20,7 @@ class EndingPlanTest {
         val p = EndingPlan.of(withOutro(4), EngineOptions(60.0))!!
         assertEquals(kotlin.math.ceil(12 * bar - 15).toInt(), p.startFrame)
         assertEquals(kotlin.math.floor(12 * bar).toInt(), p.stopFrame)
+        assertEquals(kotlin.math.ceil(8 * bar).toInt(), p.outroStartFrame)
     }
 
     @Test fun cutsASilentLastBarShort() {
@@ -32,6 +33,37 @@ class EndingPlanTest {
         val p = EndingPlan.of(song, EngineOptions(60.0))!!
         assertEquals(kotlin.math.ceil(8 * bar).toInt(), p.startFrame)
         assertEquals(kotlin.math.floor(8 * bar + 15).toInt(), p.stopFrame)
+        assertEquals(0, p.outroStartFrame)
+    }
+
+    @Test fun cutsTheRequestToTheLastSungSection() {
+        val p = EndingPlan.of(withOutro(4), EngineOptions(60.0))!!
+        assertEquals(kotlin.math.ceil(4 * bar).toInt(), p.outroFromFrame)
+        val short = p.outroRequest!!
+        assertEquals(Samples.LYRICS.substring(Samples.LYRICS.indexOf("[Chorus]")), short.lyrics)
+        val lines = short.abc!!.lines()
+        assertEquals(Samples.ABC.lines().take(8) + "% chorus", lines.take(9))
+        assertEquals(listOf("% chorus", "% outro"), lines.filter { it.startsWith("%") })
+        assertEquals(song.style, short.style)
+        // An outro heading in the lyrics goes along
+        val tagged = withOutro(4).copy(lyrics = Samples.LYRICS + "\n\n[Outro]")
+        assertEquals("[Chorus][Outro]", EndingPlan.of(tagged, EngineOptions(60.0))!!.outroRequest!!.lyrics.lines().filter { it.startsWith("[") }.joinToString(""))
+    }
+
+    @Test fun keepsTheKeyInForceAtTheCut() {
+        val keyed = withOutro(4).let { r ->
+            r.copy(abc = r.abc!!.replaceFirst("% verse\nV: Vocal\n", "% verse\nV: Vocal\nK:C\n").replaceFirst("V: Ins\nZ4", "V: Ins\nK:C\nZ4"))
+        }
+        assertEquals("K:C", EndingPlan.of(keyed, EngineOptions(60.0))!!.outroRequest!!.abc!!.lines()[7])
+    }
+
+    @Test fun noShortRequestWhenItCannotBeCut() {
+        val o = EngineOptions(60.0)
+        assertNull(EndingPlan.of(withOutro(1), o)!!.outroRequest) // too short to check for singing
+        assertNull(EndingPlan.of(withOutro(4).copy(lyrics = "la la"), o)!!.outroRequest)
+        assertNull(EndingPlan.of(withOutro(4).copy(lyrics = Samples.LYRICS + "\n\n[Bridge]\nla\n\n[Verse]\nla"), o)!!.outroRequest)
+        val unnamed = withOutro(4).let { it.copy(abc = it.abc!!.lines().filter { l -> !l.startsWith("%") }.joinToString("\n")) }
+        assertNull(EndingPlan.of(unnamed, o)!!.outroRequest)
     }
 
     @Test fun offWhenItCannotApply() {
