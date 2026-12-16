@@ -213,7 +213,7 @@ static std::string generate(const std::string & request_json,
                             const std::string & device_mode,
                             int                 split_layer,
                             int                 end_start,
-                            int                 end_score) {
+                            int                 end_stop) {
     Yue2Request r;
     request_init(&r);
     if (!request_parse_json(&r, request_json.c_str())) return failure("request", "request JSON rejected by yue2.cpp");
@@ -271,10 +271,11 @@ static std::string generate(const std::string & request_json,
     yue2_vae_row_split = device != "CPU";
 
     yue2_end_start = end_start;
-    yue2_end_score = end_score;
+    yue2_end_stop = end_stop;
+    yue2_end_forced = false;
     if (end_start > 0) {
-        fprintf(stderr, "[Ending] ending with the score: the end token is raised from %.1f s, more from the score's end at %.1f s\n",
-                end_start / 25.0, end_score / 25.0);
+        fprintf(stderr, "[Ending] ending with the score: the end token is raised from %.2f s, and the song stops by %.2f s\n",
+                end_start / 25.0, end_stop / 25.0);
     }
 
     ModelStore *       store = store_create(EVICT_STRICT);
@@ -303,6 +304,10 @@ static std::string generate(const std::string & request_json,
         faded_s = yue2_fade_tail(song.audio.data(), song.T_audio, YUE2_SAMPLE_RATE, 3.0);
         fprintf(stderr, "[Ending] the length cap came before the model's end token: faded the last %.1f s of %.1f s\n",
                 faded_s, (double) song.T_audio / YUE2_SAMPLE_RATE);
+    } else if (yue2_end_forced) {
+        faded_s = yue2_fade_tail(song.audio.data(), song.T_audio, YUE2_SAMPLE_RATE, 1.0);
+        fprintf(stderr, "[Ending] ended with the score at %.1f s: faded the last %.1f s\n",
+                (double) song.T_audio / YUE2_SAMPLE_RATE, faded_s);
     } else {
         fprintf(stderr, "[Ending] the model ended the song itself at %.1f s\n", (double) song.T_audio / YUE2_SAMPLE_RATE);
     }
@@ -335,7 +340,7 @@ Java_com_postcog_yue2_runtime_engine_NativeEngine_nativeGenerate(JNIEnv * env, j
                                                                   jstring model_path, jstring vae_path,
                                                                   jstring out_base, jint max_seq, jint cpu_threads,
                                                                   jstring device_mode, jint split_layer,
-                                                                  jint end_start, jint end_score,
+                                                                  jint end_start, jint end_stop,
                                                                   jobject listener) {
     if (g_busy.exchange(true)) return env->NewStringUTF(failure("busy", "a generation is already running").c_str());
     g_cancel = false;
@@ -351,7 +356,7 @@ Java_com_postcog_yue2_runtime_engine_NativeEngine_nativeGenerate(JNIEnv * env, j
     std::string result;
     try {
         result = generate(jstr(env, request_json), jstr(env, model_path), jstr(env, vae_path), jstr(env, out_base),
-                          (int) max_seq, jstr(env, device_mode), (int) split_layer, (int) end_start, (int) end_score);
+                          (int) max_seq, jstr(env, device_mode), (int) split_layer, (int) end_start, (int) end_stop);
     } catch (const std::bad_alloc &) {
         result = failure("memory", "out of memory (std::bad_alloc)");
     } catch (const std::exception & e) {

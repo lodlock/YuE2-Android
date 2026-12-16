@@ -136,7 +136,7 @@ public class Yue2EngineClient(private val context: Context, private val diag: Di
             "style_chars" to request.style.length, "lyrics_chars" to request.lyrics.length,
             "abc_chars" to (request.abc?.length ?: 0), "abc_sha256" to request.abc?.let(::sha256),
             "duration_s" to options.durationSeconds, "steps" to options.steps, "format" to options.outputFormat, "cpu_threads" to options.cpuThreads, "device" to options.device.wire, "power_mode" to options.powerMode.wire, "npu_sessions" to options.npuSessions.wire,
-            "end_with_score" to options.endWithScore, "end_start_frame" to ending?.startFrame, "end_score_frame" to ending?.scoreEndFrame,
+            "end_with_score" to options.endWithScore, "end_start_frame" to ending?.startFrame, "end_stop_frame" to ending?.stopFrame,
             "max_seq" to maxSeq, "kv_mb_est" to EngineRequest.kvMegabytes(maxSeq),
             "model" to model.name, "model_bytes" to model.length(), "vae" to vae.name, "vae_bytes" to vae.length(),
         ))
@@ -183,7 +183,7 @@ public class Yue2EngineClient(private val context: Context, private val diag: Di
                         putBoolean(EngineProtocol.KEY_FLAC, EngineRequest.flacOutput(options))
                         putInt(EngineProtocol.KEY_SPLIT_LAYER, splitLayer)
                         putInt(EngineProtocol.KEY_END_START, ending?.startFrame ?: 0)
-                        putInt(EngineProtocol.KEY_END_SCORE, ending?.scoreEndFrame ?: 0)
+                        putInt(EngineProtocol.KEY_END_STOP, ending?.stopFrame ?: 0)
                     }
                 })
             }

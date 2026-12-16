@@ -33,7 +33,38 @@ step and passed unchanged on re-run; the first failure's log was not read.
 
 **Works now:** songs on the NPU with one or two sessions, FLAC, the song library, the player bar.
 
-**In progress: the ending (Y-23). Built, host-tested, not yet heard.** After the last verse the model
+**Ending, state of 16 Dec (read this first; the first push design below is superseded).** The owner
+heard the 165.2 s song: instrumental outro, then the chorus came back at 2:42 and was cut off. So:
+- **New rule (built, host-tested, not on the phone yet):** `EndingPlan` gives a 0.6 s window that closes
+  at the score's end, or 1.2 s after the last written note or chord when the score ends in up to 4 s of
+  silence (the owner's last bar is empty, and the chorus re-entered there). The end token gets +10 in the window and
+  is forced at its close; a forced end gets a 1 s fade. Songs that finish by themselves do so
+  within about 1 s of the score's end (4 synthetic songs, 72 to 120 bpm, 29 of 32 ended by themselves).
+- **Remaining problem: the outro is often skipped altogether.** With fresh seeds (Q5_K_M, GPU) the
+  model sings the chorus again 1 to 3 s after the last sung note. Counted by speech recognition on
+  the rendered tail:
+
+  | Change | Singing came back: outro redrawn | whole song fresh |
+  |---|---|---|
+  | none | 9 of 12 | 8 of 10 |
+  | no `[Outro]` tag / `% interlude` instead of `% outro` / fuller outro melody | 10, 8, 8 of 12 | |
+  | `[Instrumental Outro]` | 4 of 12 | |
+  | `[Outro]` + line `(instrumental)` | 3 of 12 | |
+  | `[Instrumental Outro]` + line `(instrumental)` | 1 of 12 | **4 of 10** |
+  | words removed from the prompt once the last sung note is over (re-prefill) | 12 of 12 | |
+
+  The last row shows the model copies its own earlier music, not the lyrics text.
+- **Next idea, feasible in a first check:** notice singing in a part the score marks as instrumental,
+  trim the KV cache back to the outro's start and redraw with another seed. A linear probe on the
+  music-token embeddings, trained on one song's own score, already separates outro from singing. A
+  general one needs many generated songs. The owner approved shipping a small detector trained on
+  YuE2 output (16 Dec). The model is CC BY-NC and this repo MIT: keep the detector in its own file with its
+  origin stated. The owner may change the repo's licence later, wants one as compatible with
+  others as possible, and has parked that decision.
+- Host tests run about 20 times faster on an NVIDIA GPU: configure `tools/host-harness` with
+  `-DGGML_CUDA=ON`.
+
+**Earlier: the ending (Y-23). Works on the phone by measurement; waiting for the owner to listen.** After the last verse the model
 plays part of the outro, then jumps back to the last chorus, replays the two verses after it, and
 only then ends properly. The owner listened to the 190 s song: it sounds good, but that repeat is not in the song.
 - With room to finish (360 s cap) the model ended by itself at 196.0 s, after one such repeat.
@@ -55,12 +86,17 @@ only then ends properly. The owner listened to the 190 s song: it sounds good, b
   | +8, then +1 per second past the score's end | 5 of 5, at +0.4 to +7.5 s |
   | **+8, then +11 and +2 per second (what the app uses)** | **10 of 10, at 0.0 to +3.1 s** |
 
-- Open: nobody has heard an ending made this way. The model's end may come without a closing
-  flourish, or a second or two into the repeat; only one song was tested.
+- Phone (local build of the same code as `ba312a0`, Q8_0, Sustained, one session, cap 190 s, USB
+  charging): the model ended the song itself at **165.2 s** (score end 162.6 s), no fade needed. Total
+  472.4 s; decode 55.7 ms/token; NAR 5.13 and 0.95 s/step; VAE 30.3 s; thermal light from 310 s,
+  moderate from 388 s, battery 37.7 °C at the end. A chroma comparison finds no return to the last
+  chorus: 152 to 164 s matches the outro's own music 8 s earlier. The level is still about -10 dB at 164.2 s and
+  -18 dB in the last half second, so the last note may stop short.
+- Open: nobody has heard it yet, and only one song was tested.
 
 **Next actions, in order**
-1. Full song on the phone with the push (ask first), then the owner listens to the ending. Tune
-   `yue2_end_push` from that.
+1. Ending: install the new rule on the phone and make the owner's song (ask first), then the
+   redraw-on-singing idea described above.
 2. Keep what a cancelled song had already produced, if it can be rendered.
 3. Y-26 (one and two sessions give different audio), Y-27 (pre-flight under-counts Q5_K_M), Y-22
    (VAE ops on the CPU for long songs). Replace the 256 MB split working-space guess.
@@ -90,7 +126,7 @@ refuses the update as a downgrade. Check that the APK holds four `libggml-htp-v*
   save to Music, delete, and use as base (inputs identical afterwards, by hash). `info.json` is
   written for new jobs. Share from the list has not been exercised.
 - **Player bar** (`PlayerBar.kt`, bottom of the screen): position, seek, pause/resume and close checked on the phone.
-- Tests: 89 pass (5 new for the library, 3 for `EndingPlan`). Uninstalling the app still removes the songs.
+- Tests: 90 pass (5 new for the library, 4 for `EndingPlan`). Uninstalling the app still removes the songs.
 
 ## State: milestone 4 (Hexagon NPU): build 21 short tests pass on the phone, one and two sessions; 190 s song done on one session, ending still not reached
 
@@ -310,7 +346,7 @@ Owner's song, 190 s, Q8_0, Sustained, one session (Automatic), 32 steps, chargin
 
 | Row | State |
 |---|---|
-| Source tests | pass (89, JDK 21) |
+| Source tests | pass (90, JDK 21) |
 | Native build | pass (local, NDK 30 + Hexagon SDK 6.7.0.1, patched ggml + yue2 src patches) |
 | APK build/signature | CI run #17 (`592772d`), #18 (`21f7fb5`), #19 (`8d7fc35`), #20 (`52423e4`), #21 (`a4c9e46`), #22 (`04da4a5`, second attempt) pass |
 | Installed app | local build of `3a15d21` plus the player bar and the end push (Hexagon SDK, dev key) on OnePlus 15 |

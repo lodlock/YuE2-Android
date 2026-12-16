@@ -12,17 +12,26 @@ class EndingPlanTest {
     private val song = SongRequest(Samples.STYLE, Samples.LYRICS, Cot.FULL, abc = Samples.ABC)
     private val bar = 240.0 / 88 * 25
 
-    private fun withOutro(bars: Int) = song.copy(abc = Samples.ABC + "% outro\nV: Vocal\nZ$bars|\nV: Ins\nZ$bars|\n")
+    private fun withOutro(bars: Int) = (if (bars == 1) "Z" else "Z$bars").let {
+        song.copy(abc = Samples.ABC + "% outro\nV: Vocal\n$it|\nV: Ins\n$it|\n")
+    }
 
-    @Test fun startsAfterTheLastSungNote() {
+    @Test fun stopsAtTheScoresEnd() {
         val p = EndingPlan.of(withOutro(4), EngineOptions(60.0))!!
-        assertEquals(kotlin.math.ceil(8 * bar).toInt(), p.startFrame)
-        assertEquals(kotlin.math.ceil(12 * bar).toInt(), p.scoreEndFrame)
+        assertEquals(kotlin.math.ceil(12 * bar - 15).toInt(), p.startFrame)
+        assertEquals(kotlin.math.floor(12 * bar).toInt(), p.stopFrame)
+    }
+
+    @Test fun cutsASilentLastBarShort() {
+        val p = EndingPlan.of(withOutro(1), EngineOptions(60.0))!!
+        assertEquals(kotlin.math.floor(8 * bar + 30).toInt(), p.stopFrame)
+        assertEquals(kotlin.math.ceil(8 * bar + 15).toInt(), p.startFrame)
     }
 
     @Test fun neverPushesWhileTheScoreStillSings() {
         val p = EndingPlan.of(song, EngineOptions(60.0))!!
-        assertEquals(p.scoreEndFrame, p.startFrame)
+        assertEquals(kotlin.math.ceil(8 * bar).toInt(), p.startFrame)
+        assertEquals(kotlin.math.floor(8 * bar + 15).toInt(), p.stopFrame)
     }
 
     @Test fun offWhenItCannotApply() {

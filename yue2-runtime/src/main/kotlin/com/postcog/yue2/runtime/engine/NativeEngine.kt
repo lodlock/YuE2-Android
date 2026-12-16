@@ -31,7 +31,7 @@ internal object NativeEngine {
         splitLayer: Int,
         /** First frame where the end token is pushed, and the score's end ([EndingPlan]); 0, 0 = off. */
         endStartFrame: Int,
-        endScoreFrame: Int,
+        endStopFrame: Int,
         listener: LineListener,
     ): String
 

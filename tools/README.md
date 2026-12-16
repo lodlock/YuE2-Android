@@ -31,9 +31,9 @@ Checks it was used for (see AGENT_HANDOFF.md):
 `ending_probe` (built with the harness): takes a song's replay request (`song.json`, kept by the app
 with every song; it holds the song's text, so never commit one), keeps its music up to a time, and
 draws the rest again with several seeds to see whether and where it ends, with or without the
-engine's end push. Prints only times and probabilities:
+engine's end push. Configure the harness with `-DGGML_CUDA=ON` to run it on an NVIDIA GPU. Prints only times and probabilities:
 
-    tools/host-harness/build/ending_probe <backbone.gguf> <song.json> <keep_s> <score_end_s> <limit_s> <tries> [push=1]
+    tools/host-harness/build/ending_probe <backbone.gguf> <song.json> <keep_s> <score_end_s> <limit_s> <tries> [window_s=0.6]
 
 ## ggufsize.py
 

@@ -64,7 +64,7 @@ public class Yue2EngineService : Service() {
                     data.getString(EngineProtocol.KEY_DEVICE) ?: "auto",
                     splitLayer,
                     data.getInt(EngineProtocol.KEY_END_START, 0),
-                    data.getInt(EngineProtocol.KEY_END_SCORE, 0),
+                    data.getInt(EngineProtocol.KEY_END_STOP, 0),
                 ) { line -> send(reply, EngineProtocol.MSG_LINE, EngineProtocol.KEY_LINE, String(line, Charsets.UTF_8)) }
             } catch (t: Throwable) {
                 """{"ok":false,"stage":"service","error":${quote("${t.javaClass.simpleName}: ${t.message}")}}"""
@@ -173,7 +173,7 @@ internal object EngineProtocol {
     const val KEY_FLAC = "flac"
     const val KEY_SPLIT_LAYER = "split_layer"
     const val KEY_END_START = "end_start"
-    const val KEY_END_SCORE = "end_score"
+    const val KEY_END_STOP = "end_stop"
     const val KEY_LINE = "line"
     const val KEY_RESULT = "result"
 }

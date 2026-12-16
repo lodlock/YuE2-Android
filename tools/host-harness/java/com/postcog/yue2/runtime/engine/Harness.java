@@ -20,7 +20,7 @@ public class Harness {
         if (cancelAfterMs > 0) new Thread(() -> { try { Thread.sleep(cancelAfterMs); } catch (Exception e) {} NativeEngine.nativeCancel(); }).start();
         long t0 = System.currentTimeMillis();
         String res = NativeEngine.nativeGenerate(json, a[1], a[2], a[3], maxSeq, 2, "auto", a.length > 7 ? Integer.parseInt(a[7]) : 0,
-            end == null ? 0 : end.getStartFrame(), end == null ? 0 : end.getScoreEndFrame(), line -> {
+            end == null ? 0 : end.getStartFrame(), end == null ? 0 : end.getStopFrame(), line -> {
             String s = new String(line, StandardCharsets.UTF_8);
             EngineProgress p = EngineProgressParser.INSTANCE.parse(s);
             System.out.println(String.format("%7.1fs | %-9s | %s", (System.currentTimeMillis() - t0) / 1000.0, p == null ? "" : p.getStage().name(), s));

@@ -1,11 +1,12 @@
 // ending_probe: how does a saved song end when its last part is drawn again? (ours, MIT)
 //
-//   ending_probe <backbone.gguf> <song.json> <keep_s> <score_end_s> <limit_s> <tries> [push=1]
+//   ending_probe <backbone.gguf> <song.json> <keep_s> <score_end_s> <limit_s> <tries> [window_s=0.6]
 //
 // song.json is the replay request the app keeps with every song (it holds the song's text: never
 // commit one). Keeps the song's own music tokens up to keep_s, then draws the rest again `tries`
-// times with different seeds, up to limit_s, with the engine's end push (yue2_end_push) from keep_s
-// or without it (push 0). Prints times and end-token probabilities only, no song text. CPU; no audio.
+// times with different seeds, up to limit_s, with the engine's end push (yue2_end_push) in the last
+// window_s before score_end_s, or without it (window 0). keep_s 0 draws the whole song. Prints times and end-token probabilities only, no song text. No audio. Runs on the
+// GPU when the harness is configured with -DGGML_CUDA=ON, else on the CPU.
 #include "pipeline.h"
 #include "request.h"
 
@@ -18,14 +19,14 @@
 
 int main(int argc, char ** argv) {
     if (argc < 7) {
-        fprintf(stderr, "usage: ending_probe <backbone.gguf> <song.json> <keep_s> <score_end_s> <limit_s> <tries> [push=1]\n");
+        fprintf(stderr, "usage: ending_probe <backbone.gguf> <song.json> <keep_s> <score_end_s> <limit_s> <tries> [window_s=0.6]\n");
         return 2;
     }
     const int  keep      = (int) lround(atof(argv[3]) * 25);
     const int  score_end = (int) lround(atof(argv[4]) * 25);
     const int  limit     = (int) lround(atof(argv[5]) * 25);
     const int  tries     = atoi(argv[6]);
-    const bool push      = argc < 8 || atoi(argv[7]) != 0;
+    const int  window    = (int) lround((argc < 8 ? 0.6 : atof(argv[7])) * 25);
 
     std::ifstream     in(argv[2]);
     std::stringstream text;
@@ -33,8 +34,8 @@ int main(int argc, char ** argv) {
     Yue2Request r;
     request_init(&r);
     std::vector<int> codes;
-    if (!request_parse_json(&r, text.str().c_str()) || !pipeline_parse_tokens(r.semantic_tokens, &codes) ||
-        (int) codes.size() < keep || keep < 1) {
+    if (!request_parse_json(&r, text.str().c_str()) || (keep > 0 && !pipeline_parse_tokens(r.semantic_tokens, &codes)) ||
+        (int) codes.size() < keep) {
         fprintf(stderr, "song.json is not readable, or shorter than keep_s\n");
         return 1;
     }
@@ -42,8 +43,8 @@ int main(int argc, char ** argv) {
     if (!yue2_cot_parse(r.cot, &cot)) return 1;
     yue2_cpu_threads_override = std::max(1u, std::thread::hardware_concurrency() * 3 / 4);
     yue2_phase_rows(YUE2_PHASE_SEMANTIC, &yue2_lm_head_window_row0, &yue2_lm_head_window_rows);
-    yue2_end_start = push ? keep : 0;
-    yue2_end_score = score_end;
+    yue2_end_start = window > 0 ? score_end - window : 0;
+    yue2_end_stop  = window > 0 ? score_end : 0;
 
     ModelStore *       store = store_create(EVICT_STRICT);
     Yue2Pipeline       p;
@@ -83,7 +84,7 @@ int main(int argc, char ** argv) {
             for (float x : logits) sum += exp(x - top);
             const double pe = exp(logits[end] - top) / sum;  // the model's own, before the push
             if (pe > best) { best = pe; best_at = s; }
-            logits[end] += yue2_end_push(s);
+            yue2_apply_end_push(logits.data(), rows, end, s);
             yue2_distribution(logits.data(), r.semantic_sampling, history, s, YUE2_PHASE_SEMANTIC, candidates);
             int token = yue2_draw(candidates, r.lm_seed + 1000003LL * k, s);
             if (token == YUE2_MUSIC_END) { end_at = s; break; }
@@ -92,14 +93,15 @@ int main(int argc, char ** argv) {
         }
         if (end_at >= 0) {
             ended++;
-            printf("try %d: ended at %.2f s (%+.2f s from the score's end)", k, end_at / 25.0, (end_at - score_end) / 25.0);
+            printf("try %d: ended at %.2f s (%+.2f s from the score's end%s)", k, end_at / 25.0, (end_at - score_end) / 25.0,
+                   end_at >= score_end - window && window > 0 && yue2_end_forced ? ", pushed" : "");
         } else {
             printf("try %d: did not end", k);
         }
         printf("; highest own P(end) %.2g at %.2f s\n", best, best_at / 25.0);
         fflush(stdout);
     }
-    printf("%d of %d ended, push %s\n", ended, tries, push ? "on" : "off");
+    printf("%d of %d ended, push %s\n", ended, tries, window > 0 ? "on" : "off");
     fflush(stdout);
     _exit(0);  // skip teardown
 }
