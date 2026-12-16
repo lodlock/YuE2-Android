@@ -17,7 +17,7 @@ mode (`cot = full` with a chord-annotated ABC, or `cot = melody` with a chord-fr
 Open on your phone:
 **https://github.com/lodlock/YuE2-Android/releases/download/dev-latest/yue2-lab.apk**
 
-Every push builds a new APK and replaces that link. See [docs/TESTING.md](docs/TESTING.md) for
+That link holds the latest published test build; it is replaced only when a build is asked for. See [docs/TESTING.md](docs/TESTING.md) for
 what to test and how to send the results back.
 
 ## Layout
@@ -39,7 +39,8 @@ JDK 21 and the Android SDK (platform 36, NDK 30.0.16248370, CMake 4.1.2):
 ./gradlew test :app:assembleDebug
 ```
 
-CI (`.github/workflows/android.yml`) does the same on every push and publishes the APK.
+CI (`.github/workflows/android.yml`) does the same and publishes the APK, but only
+for a push whose last commit message contains `[apk]`.
 
 ## Licence
 
