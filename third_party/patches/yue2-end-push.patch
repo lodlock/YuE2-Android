@@ -1,0 +1,20 @@
+YuE2-Android build-time patch for yue2.cpp (pinned at 1c5453a). MIT, like yue2.cpp.
+Raises the score of the music end token near the end of a supplied score (yue2_end_push in
+yue2_hooks.h), so a song ends with its score instead of going back to an earlier chorus. Does
+nothing unless the engine sets yue2_end_start for the job.
+Applied by yue2-runtime/src/main/cpp/CMakeLists.txt to a copy of src/ in the build folder.
+
+--- a/src/generate.h
++++ b/src/generate.h
+@@ -160,6 +160,11 @@
+                     }
+                     logits = mixed.data();
+                 }
++                if (phase == YUE2_PHASE_SEMANTIC && yue2_end_push(step) > 0.0f) {  // YuE2-Android patch
++                    // the row is rewritten by the next decode step, so the raise does not add up
++                    float * row = guided ? mixed.data() : batched.data() + (size_t) i * rows;
++                    row[end - row0] += yue2_end_push(step);
++                }
+                 yue2_distribution(logits, s, g.tokens, step, phase, candidates);
+                 int token = yue2_draw(candidates, seed + i, step);
+                 tokens[i] = token;

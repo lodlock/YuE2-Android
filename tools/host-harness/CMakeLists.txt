@@ -36,3 +36,8 @@ target_include_directories(yue2engine PRIVATE stub "${SRCDIR}" "${REPO}/yue2-run
                            "${CMAKE_CURRENT_BINARY_DIR}" ${JNI_INCLUDE_DIRS})
 target_link_libraries(yue2engine PRIVATE ggml ggml-base ggml-cpu yue2_yyjson pthread)
 target_compile_options(yue2engine PRIVATE -fpermissive -w)
+# Redraws the last part of a saved song to see whether and where it ends: see ending_probe.cpp.
+add_executable(ending_probe ending_probe.cpp "${SRCDIR}/request.cpp" "${SRCDIR}/model-store.cpp")
+target_include_directories(ending_probe PRIVATE "${SRCDIR}" "${REPO}/yue2-runtime/src/main/cpp" "${YUE2_DIR}")
+target_link_libraries(ending_probe PRIVATE ggml ggml-base ggml-cpu yue2_yyjson pthread)
+target_compile_options(ending_probe PRIVATE -fpermissive -w)

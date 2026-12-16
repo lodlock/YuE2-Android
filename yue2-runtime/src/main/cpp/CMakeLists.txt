@@ -120,7 +120,8 @@ file(WRITE "${YUE2_SRC}/backend.h" "${YUE2_BACKEND_H}")
 set(YUE2_SRC_PATCHES
     "${YUE2_DIR}/../patches/yue2-lm-head-window.patch"
     "${YUE2_DIR}/../patches/yue2-vae-row-split.patch"
-    "${YUE2_DIR}/../patches/yue2-two-sessions.patch")
+    "${YUE2_DIR}/../patches/yue2-two-sessions.patch"
+    "${YUE2_DIR}/../patches/yue2-end-push.patch")
 find_program(YUE2_PATCH_EXE patch REQUIRED)
 foreach(P ${YUE2_SRC_PATCHES})
     execute_process(COMMAND "${YUE2_PATCH_EXE}" -p2 --forward --batch -i "${P}"

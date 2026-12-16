@@ -1,5 +1,7 @@
 package com.postcog.yue2.runtime.engine
 
+import com.postcog.yue2.core.engine.EndingPlan
+
 /**
  * The JNI binding to yue2.cpp (libyue2engine.so). Blocking; call it on a worker thread, and in
  * the engine process only: see [Yue2EngineService].
@@ -27,6 +29,9 @@ internal object NativeEngine {
         deviceMode: String,
         /** First backbone layer on the second NPU session (HTP1); 0 = one session. */
         splitLayer: Int,
+        /** First frame where the end token is pushed, and the score's end ([EndingPlan]); 0, 0 = off. */
+        endStartFrame: Int,
+        endScoreFrame: Int,
         listener: LineListener,
     ): String
 

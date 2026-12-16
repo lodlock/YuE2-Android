@@ -60,6 +60,7 @@ class MainActivity : Activity() {
     private lateinit var diagOut: TextView
 
     private lateinit var engine: EngineSections
+    internal lateinit var player: PlayerBar
     private var lastDeviceReport: Map<String, Any?>? = null
 
     private val prefs by lazy { getSharedPreferences("song", Context.MODE_PRIVATE) }
@@ -189,8 +190,12 @@ class MainActivity : Activity() {
         col.addView(row(button("Show recent events") { showRecentEvents() }))
         diagOut = output().also { col.addView(it) }
 
-        return ScrollView(this).apply {
-            addView(col)
+        player = PlayerBar(this, diag)
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(ScrollView(this@MainActivity).apply { addView(col) },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+            addView(player.view)
             setOnApplyWindowInsetsListener { v, insets ->
                 // Target SDK 35+ draws edge to edge: keep content clear of the system bars and keyboard.
                 val bars = if (Build.VERSION.SDK_INT >= 30) {

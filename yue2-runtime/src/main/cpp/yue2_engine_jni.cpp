@@ -211,7 +211,9 @@ static std::string generate(const std::string & request_json,
                             const std::string & out_base,
                             int                 max_seq,
                             const std::string & device_mode,
-                            int                 split_layer) {
+                            int                 split_layer,
+                            int                 end_start,
+                            int                 end_score) {
     Yue2Request r;
     request_init(&r);
     if (!request_parse_json(&r, request_json.c_str())) return failure("request", "request JSON rejected by yue2.cpp");
@@ -267,6 +269,13 @@ static std::string generate(const std::string & request_json,
     fprintf(stderr, "[Engine] LM head: %s\n", plans_score ? "full (the model writes its own score)" : "music-token window only");
 
     yue2_vae_row_split = device != "CPU";
+
+    yue2_end_start = end_start;
+    yue2_end_score = end_score;
+    if (end_start > 0) {
+        fprintf(stderr, "[Ending] ending with the score: the end token is raised from %.1f s, more from the score's end at %.1f s\n",
+                end_start / 25.0, end_score / 25.0);
+    }
 
     ModelStore *       store = store_create(EVICT_STRICT);
     Yue2Pipeline       pipeline;
@@ -326,6 +335,7 @@ Java_com_postcog_yue2_runtime_engine_NativeEngine_nativeGenerate(JNIEnv * env, j
                                                                   jstring model_path, jstring vae_path,
                                                                   jstring out_base, jint max_seq, jint cpu_threads,
                                                                   jstring device_mode, jint split_layer,
+                                                                  jint end_start, jint end_score,
                                                                   jobject listener) {
     if (g_busy.exchange(true)) return env->NewStringUTF(failure("busy", "a generation is already running").c_str());
     g_cancel = false;
@@ -341,7 +351,7 @@ Java_com_postcog_yue2_runtime_engine_NativeEngine_nativeGenerate(JNIEnv * env, j
     std::string result;
     try {
         result = generate(jstr(env, request_json), jstr(env, model_path), jstr(env, vae_path), jstr(env, out_base),
-                          (int) max_seq, jstr(env, device_mode), (int) split_layer);
+                          (int) max_seq, jstr(env, device_mode), (int) split_layer, (int) end_start, (int) end_score);
     } catch (const std::bad_alloc &) {
         result = failure("memory", "out of memory (std::bad_alloc)");
     } catch (const std::exception & e) {
