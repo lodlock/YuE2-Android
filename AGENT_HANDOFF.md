@@ -116,6 +116,33 @@ heard the 165.2 s song: instrumental outro, then the chorus came back at 2:42 an
     sings the wrong section cannot be seen by a sung/instrumental check. About 1 in 40.
   - **Not covered:** a song whose score the model writes itself has no `EndingPlan` (the app does not know the score when the
     job starts), so none of these checks run for it.
+- **Third round: extra line and lost verse (built locally, 97 tests pass, GPU only; not on the phone; heard
+  by the owner).**
+  - Extra line (seeds 1, 9, 18, 28): the lyrics ended up to 4 s before the score's last note and the model filled the
+    notes left over. Nothing may be sung after the cut now, and retries start up to 3 s earlier with a prompt whose
+    last sung bars are rests (`EndingPlan.restedRequest`): 0 to 2 of 16 tries were clean with the notes, 12 to 16 of 16 without
+    (seeds 1 and 9; seeds 18 and 28 also needed the earlier cut).
+  - Lost verse (seed 26): the model skips the verse after the interlude and runs one section late. `yue2_section_check`
+    runs when each section's time is over: the model rates those music tokens under a prompt of only that section and of
+    the two before it (`EndingPlan.sections`; patch `yue2-side-pass` runs this in free KV rows, so no extra memory).
+    Behind by more than 0.3 per token: drawn again from before the previous section and its interlude. Late songs
+    scored -0.5 or lower, the others -0.14 or higher (40 songs), and 0.01 or higher in the 28 below.
+    Needs sung sections and lyric blocks that pair up one to one; otherwise the check is off.
+  - Result, 28 songs (8 problem seeds, 20 new): both late songs (26 and new seed 62) rescued at the first try; the recogniser
+    hears no line after the lyrics in seeds 1, 9, 18, 28. 26 of 28 look right.
+  - **Open:** seed 61 sings about 2 s late, so its real last line counts as outro singing; after 9 tries it
+    loses the last 5 % of its words. Seed 49 also needed 9 tries and may have a word at the very end.
+  - **Owner's listening (2026-12-16):** seeds 9, 18, 28: no extra line, natural endings. Seeds 62 and 70 right.
+    Seed 26: the verse is back, but the interlude now comes one verse later than the score says. Seed 49: the last two verses
+    are crammed together (part of each is missing). Seed 61: the whole last verse is replaced by made-up words, so it is
+    worse than the recogniser suggested. All three passed the section check: it cannot see a misplaced interlude, two
+    verses squeezed into one, or made-up words.
+  - **Unknown on the phone:** the time of the checks (up to 3 passes of about 600 tokens for each section), and
+    whether the NPU runs the side pass. The 0.3 limit comes from one song only.
+- **Other YuE2 apps (read for ideas, no code taken):** YuE2 Studio has nothing for a singing outro beyond its tags. YuE2-ComfyUI
+  (Apache-2.0) measured that one empty bar at the end of a score cuts singing past it from 5 of 18 to 7 of 64 songs,
+  and redraws single sections with the model choosing the join: useful for section regeneration. The "min tokens"
+  problem does not apply here (200 tokens, 8 s).
 - **Outro label (owner's idea), 10 fresh songs each, no redraw, judged by the detector:** `[Interlude]` in lyrics and
   score 10 of 10 sing; lyrics only 9; `[Interlude]` + `[End]` 9; `[Instrumental Break]` + `% interlude` 7; `[Instrumental
   Break]` in both 6; `[Instrumental]` in both 5. `[Outro]`: 20 of 20 in the redraw test. With `[Instrumental]` and the
@@ -165,7 +192,7 @@ only then ends properly. The owner listened to the 190 s song: it sounds good, b
 - Open: nobody has heard it yet, and only one song was tested.
 
 **Next actions, in order**
-1. Seed 9's extra line and seed 26's lost verse (above), then: install the local build on the phone and make the owner's song (ask first). Look for the `[Ending]`
+1. Fix seeds 26, 49 and 61 (above); test on a second song with its own score. The phone is back: install the local build on the phone and make the owner's song (ask first). Look for the `[Ending]`
    lines, the time of each redraw and of putting the song back, and any NPU memory failure there; the
    owner listens to the outro and to the join before the last sung note.
 2. Keep what a cancelled song had already produced, if it can be rendered.

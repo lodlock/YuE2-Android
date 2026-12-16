@@ -1,8 +1,9 @@
 YuE2-Android build-time patch for yue2.cpp (pinned at 1c5453a). MIT, like yue2.cpp.
 Ends a song with its score: raises the score of the music end token near the end of a supplied
 score (yue2_apply_end_push in yue2_hooks.h), and draws an instrumental outro again when the model
-starts singing in it, or a song whose instrumental part runs on (yue2_outro.h). Does nothing unless
-the engine sets yue2_end_start, yue2_outro_start or yue2_rest_limit for the job.
+starts singing in it, a song whose instrumental part runs on, or one that skips or repeats a
+section (yue2_outro.h). Does nothing unless the engine sets yue2_end_start, yue2_outro_start,
+yue2_rest_limit or yue2_sections for the job.
 Applied by yue2-runtime/src/main/cpp/CMakeLists.txt to a copy of src/ in the build folder.
 
 --- a/src/generate.h
@@ -38,13 +39,14 @@ Applied by yue2-runtime/src/main/cpp/CMakeLists.txt to a copy of src/ in the bui
                  tokens[i] = token;
                  if (token == end) {
                      g.truncated = false;
-@@ -172,6 +179,25 @@
+@@ -172,6 +179,26 @@
                      if ((int) g.tokens.size() >= s.max_tokens) {
                          owed[i] = 2;
                      }
 +                    // YuE2-Android patch: singing in an instrumental outro, go back and draw again
-+                    const int keep = phase == YUE2_PHASE_SEMANTIC && B == 1 && !guided ?
-+                                         yue2_outro_check(g.tokens, YUE2_CODEC_OFFSET) : -1;
++                    const bool checked = phase == YUE2_PHASE_SEMANTIC && B == 1 && !guided;
++                    int        keep    = checked ? yue2_outro_check(g.tokens, YUE2_CODEC_OFFSET) : -1;
++                    if (checked && keep <= 0) keep = yue2_section_check(lm, kv, i, g.tokens, row0, rows);
 +                    if (keep > 0) {
 +                        g.tokens.resize(keep);
 +                        owed[i]   = -1;
@@ -53,7 +55,7 @@ Applied by yue2-runtime/src/main/cpp/CMakeLists.txt to a copy of src/ in the bui
 +                        if (!yue2_outro_short) {
 +                            qw3lm_kv_trim(kv, i, (int) prefixes[i].size() + keep - 1);
 +                        } else {  // only the last sung section in memory: no earlier chorus to copy
-+                            std::vector<int> shorter = yue2_outro_prompt;
++                            std::vector<int> shorter = yue2_outro_rested ? yue2_outro_rested_prompt : yue2_outro_prompt;
 +                            shorter.insert(shorter.end(), g.tokens.begin() + yue2_outro_from, g.tokens.end() - 1);
 +                            qw3lm_kv_trim(kv, i, 0);
 +                            qw3lm_forward(lm, kv, shorter.data(), (int) shorter.size(), i,
@@ -64,7 +66,7 @@ Applied by yue2-runtime/src/main/cpp/CMakeLists.txt to a copy of src/ in the bui
                  }
              } else {
                  tokens[i] = end;
-@@ -195,6 +221,24 @@
+@@ -195,6 +222,24 @@
          }
      }
  

@@ -34,8 +34,8 @@ internal object NativeEngine {
         endStopFrame: Int,
         /** Frame where the score stops singing for good; an outro that sings is redrawn. 0 = off. */
         outroStartFrame: Int,
-        /** The request cut to its last sung section ([EndingPlan.outroRequest]), "" = none, and that section's first frame. */
-        outroRequestJson: String,
+        /** The prompts for checking sections and drawing again ([EndingPlan.redrawJson]), "" = none, and the last sung section's first frame. */
+        redrawJson: String,
         outroFromFrame: Int,
         /** The longest rest in the score's vocal; a song silent for much longer is redrawn from there. 0 = off. */
         restFrames: Int,
