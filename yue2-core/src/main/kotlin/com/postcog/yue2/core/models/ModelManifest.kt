@@ -9,7 +9,7 @@ public data class ModelAsset(
     val sha256: String,
     val description: String,
 ) {
-    public enum class Role { BACKBONE, VAE }
+    public enum class Role { BACKBONE, VAE, TRANSCRIBER }
 }
 
 /** Where a set of assets comes from. Hugging Face is one source; the app also imports local files. */
@@ -56,8 +56,21 @@ public object ModelManifest {
         "YuE2 VAE (audio decoder), F32",
     )
 
+    /** The two files that turn a recording into an ABC score. Optional; SheetSage2 loads MERT from beside it. */
+    public val MERT_Q8_0: ModelAsset = ModelAsset(
+        "mert-v2-fullsong-q8_0", "MERT-v2-FullSong-Q8_0.gguf", ModelAsset.Role.TRANSCRIBER, 902_283_712L,
+        "35a6032ec7e8123c02becdefc7bfe10a3adb33faa8a1951dc0af864b4494b8ef",
+        "Optional, for scores from recordings (1 of 2): MERT v2 audio encoder, Q8_0",
+    )
+    public val SHEETSAGE2_Q8_0: ModelAsset = ModelAsset(
+        "sheetsage2-q8_0", "SheetSage2-Q8_0.gguf", ModelAsset.Role.TRANSCRIBER, 105_629_856L,
+        "95d8fa8761753b4833782a52b68d5c0afa3bd3cfbc03d3dcbbf8ded0c13f611e",
+        "Optional, for scores from recordings (2 of 2): SheetSage2 transcriber, Q8_0",
+    )
+
+    public val TRANSCRIBER: List<ModelAsset> = listOf(MERT_Q8_0, SHEETSAGE2_Q8_0)
     public val BACKBONES: List<ModelAsset> = listOf(BACKBONE_Q5_K_M, BACKBONE_Q6_K, BACKBONE_Q8_0)
-    public val ALL: List<ModelAsset> = BACKBONES + VAE_F32
+    public val ALL: List<ModelAsset> = BACKBONES + VAE_F32 + TRANSCRIBER
 
     public fun byId(id: String): ModelAsset? = ALL.firstOrNull { it.id == id }
 

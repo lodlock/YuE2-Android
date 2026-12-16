@@ -27,6 +27,14 @@ class EngineProgressTest {
         assertEquals(EngineStage.DONE, p("[Pipeline] Done: 1 tracks, 30.0 s of audio in 600.0 s (0.1x realtime)")!!.stage)
     }
 
+    @Test fun transcriberStages() {
+        fun stage(l: String) = EngineProgressParser.parse(l)?.stage
+        assertEquals(EngineStage.LOAD_TRANSCRIBER, stage("[Engine] transcriber on the CPU"))
+        assertEquals(EngineStage.LISTEN, stage("[SheetSage] Window 0: 0.0 s to 160.4 s, accepting to 160.4 s"))
+        assertEquals(EngineStage.TRANSCRIBE, stage("[SheetSage] Encoded: 7500 frames, 5521 nodes, 49146 ms"))
+        assertEquals(null, EngineProgressParser.parse("[SheetSage] Decoding 200/5120")!!.fraction)
+    }
+
     @Test fun problemsAndUnknownLines() {
         assertTrue(p("[NAR] FATAL: failed to allocate weights")!!.problem)
         assertTrue(p("[AR] Cancelled at step 300")!!.problem)

@@ -96,6 +96,7 @@ public class Yue2EngineClient(private val context: Context, private val diag: Di
     private var listener: EngineListener? = null
     private var lastStage: EngineStage? = null
     private var startedAt = 0L
+    private var cancelRequested = false
     private var timings = EngineTimings()
     private var monitor = EngineMonitor(context)
     private val sampler = object : Runnable {
@@ -137,7 +138,7 @@ public class Yue2EngineClient(private val context: Context, private val diag: Di
             "abc_chars" to (request.abc?.length ?: 0), "abc_sha256" to request.abc?.let(::sha256),
             "duration_s" to options.durationSeconds, "steps" to options.steps, "format" to options.outputFormat, "cpu_threads" to options.cpuThreads, "device" to options.device.wire, "power_mode" to options.powerMode.wire, "npu_sessions" to options.npuSessions.wire,
             "end_with_score" to options.endWithScore, "end_start_frame" to ending?.startFrame, "end_stop_frame" to ending?.stopFrame, "outro_start_frame" to ending?.outroStartFrame,
-            "outro_from_frame" to ending?.outroFromFrame, "outro_abc_chars" to (ending?.outroRequest?.abc?.length ?: 0),
+            "outro_from_frame" to ending?.outroFromFrame, "rest_frames" to ending?.restFrames, "outro_abc_chars" to (ending?.outroRequest?.abc?.length ?: 0),
             "max_seq" to maxSeq, "kv_mb_est" to EngineRequest.kvMegabytes(maxSeq),
             "model" to model.name, "model_bytes" to model.length(), "vae" to vae.name, "vae_bytes" to vae.length(),
         ))
@@ -164,31 +165,60 @@ public class Yue2EngineClient(private val context: Context, private val diag: Di
                 return
             }
         }
+        run(EngineProtocol.MSG_GENERATE, Bundle().apply {
+            putString(EngineProtocol.KEY_REQUEST, json)
+            putString(EngineProtocol.KEY_MODEL, model.absolutePath)
+            putString(EngineProtocol.KEY_VAE, vae.absolutePath)
+            putString(EngineProtocol.KEY_OUT_BASE, outBase.absolutePath)
+            putInt(EngineProtocol.KEY_MAX_SEQ, maxSeq)
+            putInt(EngineProtocol.KEY_THREADS, options.cpuThreads)
+            putString(EngineProtocol.KEY_DEVICE, options.device.wire)
+            putString(EngineProtocol.KEY_POWER_MODE, options.powerMode.wire)
+            putBoolean(EngineProtocol.KEY_FLAC, EngineRequest.flacOutput(options))
+            putInt(EngineProtocol.KEY_SPLIT_LAYER, splitLayer)
+            putInt(EngineProtocol.KEY_END_START, ending?.startFrame ?: 0)
+            putInt(EngineProtocol.KEY_END_STOP, ending?.stopFrame ?: 0)
+            putInt(EngineProtocol.KEY_OUTRO_START, ending?.outroStartFrame ?: 0)
+            putString(EngineProtocol.KEY_OUTRO_REQUEST, ending?.outroRequest?.let { EngineRequest.toJson(it, options) } ?: "")
+            putInt(EngineProtocol.KEY_OUTRO_FROM, ending?.outroFromFrame ?: 0)
+            putInt(EngineProtocol.KEY_REST, ending?.restFrames ?: 0)
+        })
+    }
+
+    /**
+     * Writes the ABC score of a recording (WAV or MP3) to [out], on the CPU. [sheetSage] needs MERT beside
+     * it. The result holds the score file and the recording's length.
+     */
+    public fun transcribe(audio: File, sheetSage: File, out: File, cpuThreads: Int, listener: EngineListener) {
+        check(connection == null) { "a job is already running" }
+        out.parentFile?.mkdirs()
+        this.listener = listener
+        lastStage = null
+        timings = EngineTimings()
+        monitor = EngineMonitor(context)
+        startedAt = System.currentTimeMillis()
+        diag.info("engine.transcribe", "job submitted", linkedMapOf(
+            "audio_bytes" to audio.length(), "audio_ext" to audio.extension, "cpu_threads" to cpuThreads, "model" to sheetSage.name))
+        run(EngineProtocol.MSG_TRANSCRIBE, Bundle().apply {
+            putString(EngineProtocol.KEY_MODEL, sheetSage.absolutePath)
+            putString(EngineProtocol.KEY_AUDIO, audio.absolutePath)
+            putString(EngineProtocol.KEY_OUT_BASE, out.absolutePath)
+            putInt(EngineProtocol.KEY_THREADS, cpuThreads)
+        })
+    }
+
+    /** Starts the engine process and gives it one job. */
+    private fun run(message: Int, job: Bundle) {
+        cancelRequested = false
         val conn = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName, binder: IBinder) {
                 diag.info("engine.bind", "engine process connected")
                 monitor.sample() // primes the CPU counter
                 main.postDelayed(sampler, SAMPLE_MS)
                 val m = Messenger(binder).also { service = it }
-                m.send(Message.obtain(null, EngineProtocol.MSG_GENERATE).apply {
+                m.send(Message.obtain(null, message).apply {
                     replyTo = Messenger(incoming)
-                    data = Bundle().apply {
-                        putString(EngineProtocol.KEY_REQUEST, json)
-                        putString(EngineProtocol.KEY_MODEL, model.absolutePath)
-                        putString(EngineProtocol.KEY_VAE, vae.absolutePath)
-                        putString(EngineProtocol.KEY_OUT_BASE, outBase.absolutePath)
-                        putInt(EngineProtocol.KEY_MAX_SEQ, maxSeq)
-                        putInt(EngineProtocol.KEY_THREADS, options.cpuThreads)
-                        putString(EngineProtocol.KEY_DEVICE, options.device.wire)
-                        putString(EngineProtocol.KEY_POWER_MODE, options.powerMode.wire)
-                        putBoolean(EngineProtocol.KEY_FLAC, EngineRequest.flacOutput(options))
-                        putInt(EngineProtocol.KEY_SPLIT_LAYER, splitLayer)
-                        putInt(EngineProtocol.KEY_END_START, ending?.startFrame ?: 0)
-                        putInt(EngineProtocol.KEY_END_STOP, ending?.stopFrame ?: 0)
-                        putInt(EngineProtocol.KEY_OUTRO_START, ending?.outroStartFrame ?: 0)
-                        putString(EngineProtocol.KEY_OUTRO_REQUEST, ending?.outroRequest?.let { EngineRequest.toJson(it, options) } ?: "")
-                        putInt(EngineProtocol.KEY_OUTRO_FROM, ending?.outroFromFrame ?: 0)
-                    }
+                    data = job
                 })
             }
 
@@ -203,6 +233,7 @@ public class Yue2EngineClient(private val context: Context, private val diag: Di
     }
 
     public fun cancel() {
+        cancelRequested = true
         diag.info("engine.cancel", "cancel requested", mapOf("stage" to lastStage?.name))
         try { service?.send(Message.obtain(null, EngineProtocol.MSG_CANCEL)) } catch (_: Exception) {}
     }
@@ -242,9 +273,11 @@ public class Yue2EngineClient(private val context: Context, private val diag: Di
 
     private fun engineDied() {
         if (connection == null) return
-        diag.error("engine.died", "engine process ended mid-job", mapOf("last_stage" to lastStage?.name,
+        if (cancelRequested) diag.info("engine.died", "engine process ended after a cancel")
+        else diag.error("engine.died", "engine process ended mid-job", mapOf("last_stage" to lastStage?.name,
             "elapsed_ms" to System.currentTimeMillis() - startedAt))
-        finish(EngineResult.died(lastStage?.name?.lowercase() ?: "start"))
+        finish(if (cancelRequested) EngineResult(false, "cancelled", "cancelled", null, null, null, 0.0, false, false, "")
+        else EngineResult.died(lastStage?.name?.lowercase() ?: "start"))
     }
 
     private fun finish(raw: EngineResult) {

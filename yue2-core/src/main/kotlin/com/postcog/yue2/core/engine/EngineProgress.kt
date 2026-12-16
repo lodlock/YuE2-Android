@@ -10,6 +10,9 @@ public enum class EngineStage(public val label: String) {
     NAR("Shaping the sound (flow matching)"),
     LOAD_VAE("Loading audio decoder"),
     VAE("Decoding audio"),
+    LOAD_TRANSCRIBER("Loading the transcriber"),
+    LISTEN("Listening to the recording"),
+    TRANSCRIBE("Writing down the score"),
     DONE("Done"),
     FAILED("Failed"),
 }
@@ -48,6 +51,10 @@ public object EngineProgressParser {
         NAR_STEP.find(l)?.let { return EngineProgress(EngineStage.NAR, it.groupValues[1].toInt(), it.groupValues[2].toInt()) }
         VAE_TILE.find(l)?.let { return EngineProgress(EngineStage.VAE, it.groupValues[1].toInt(), it.groupValues[2].toInt()) }
         when {
+            // The decoding total is the decoder's limit, not the song's length, so no fraction
+            l.startsWith("[SheetSage] Decoding") || l.startsWith("[SheetSage] Encoded") -> return EngineProgress(EngineStage.TRANSCRIBE)
+            l.startsWith("[SheetSage] Window") -> return EngineProgress(EngineStage.LISTEN)
+            l.startsWith("[Engine] transcriber") -> return EngineProgress(EngineStage.LOAD_TRANSCRIBER)
             l.startsWith("[Load] LM backend") -> return EngineProgress(EngineStage.LOAD_LM)
             l.startsWith("[Load] NAR backend") -> return EngineProgress(EngineStage.LOAD_NAR)
             l.startsWith("[Load] VAE backend") -> return EngineProgress(EngineStage.LOAD_VAE)

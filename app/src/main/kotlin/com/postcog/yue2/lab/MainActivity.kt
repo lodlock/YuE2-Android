@@ -166,8 +166,11 @@ class MainActivity : Activity() {
         abcIn = input("ABC score (YuE2 native two-voice format)", 8, mono = true, wrap = false).also { col.addView(it) }
         col.addView(row(
             button("Open ABC file") { pick(REQ_ABC) },
+            button("Score from a recording…") { pickRecording() },
             button("Load sample song") { loadSample() },
         ))
+        col.addView(note("Score from a recording: listens to a song file on your phone and writes its melody and chords as ABC, " +
+            "to use as a base. Needs the two optional files in section 3."))
         col.addView(row(
             button("Check song") { checkSong() },
             button("Strip chords (for melody mode)") { stripChords() },
@@ -177,7 +180,7 @@ class MainActivity : Activity() {
 
         engine = EngineSections(this, {
             EngineSections.SongInput(styleIn.text.toString(), lyricsIn.text.toString(), currentCot(), currentSeed(), abcIn.text.toString())
-        }, ::loadRequest)
+        }, ::loadRequest, ::loadScore)
         engine.build(col)
 
         col.addView(heading("6. Diagnostics"))
@@ -347,6 +350,20 @@ class MainActivity : Activity() {
         songOut.text = "Loaded from My songs. Tap “Check song”."
     }
 
+    private fun loadScore(abc: String) {
+        abcIn.setText(abc)
+        cotSpinner.setSelection(Cot.FULL.ordinal)
+        songOut.text = "Score loaded. Tap “Check song”."
+    }
+
+    private fun pickRecording() {
+        diag.info("file_pick", "Opening file picker", mapOf("for" to "recording"))
+        startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "audio/*"
+        }, REQ_RECORDING)
+    }
+
     private fun loadSample() {
         diag.step("load_sample") {
             styleIn.setText(Samples.STYLE)
@@ -385,6 +402,10 @@ class MainActivity : Activity() {
         if (requestCode == REQ_MODEL) {
             diag.info("file_pick", "model file chosen", mapOf("name" to displayName(uri)))
             (application as LabApp).jobs.import(uri)
+            return
+        }
+        if (requestCode == REQ_RECORDING) {
+            engine.transcribe(uri)
             return
         }
         try {
@@ -519,5 +540,6 @@ class MainActivity : Activity() {
         const val REQ_ABC = 1
         const val REQ_LYRICS = 2
         const val REQ_MODEL = 3
+        const val REQ_RECORDING = 4
     }
 }
