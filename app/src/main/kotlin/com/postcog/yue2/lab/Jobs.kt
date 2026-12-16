@@ -9,9 +9,11 @@ import com.postcog.yue2.core.diag.Diagnostics
 import com.postcog.yue2.core.engine.EngineOptions
 import com.postcog.yue2.core.engine.EngineProgress
 import com.postcog.yue2.core.models.ModelAsset
+import com.postcog.yue2.core.models.ModelManifest
 import com.postcog.yue2.core.protocol.SongRequest
 import com.postcog.yue2.runtime.engine.EngineListener
 import com.postcog.yue2.runtime.engine.EngineResult
+import com.postcog.yue2.runtime.engine.RecordingDecoder
 import com.postcog.yue2.runtime.engine.Yue2EngineClient
 import com.postcog.yue2.runtime.library.SongLibrary
 import com.postcog.yue2.runtime.models.ModelInstaller
@@ -39,6 +41,8 @@ class Jobs(private val app: LabApp, private val diag: Diagnostics) {
     data class Generation(
         val stage: String, val fraction: Double?, val startedAt: Long, val lines: List<String>,
         val result: EngineResult? = null,
+        /** A recording being written down as a score, not a song being made. */
+        val transcription: Boolean = false,
     )
 
     @Volatile var transfer: Transfer? = null
@@ -48,7 +52,10 @@ class Jobs(private val app: LabApp, private val diag: Diagnostics) {
         private set
 
     val transferRunning get() = transfer?.finished == false
-    val generationRunning get() = engine.running
+    /** A recording is being decoded, before the engine starts. */
+    @Volatile private var decoding = false
+    @Volatile private var decodeCancel = false
+    val generationRunning get() = engine.running || decoding
 
     fun listen(l: () -> Unit) { listeners += l }
     fun unlisten(l: () -> Unit) { listeners -= l }
@@ -152,12 +159,77 @@ class Jobs(private val app: LabApp, private val diag: Diagnostics) {
         return null
     }
 
-    fun cancelGeneration() = engine.cancel()
+    fun cancelGeneration() {
+        decodeCancel = true
+        if (engine.running) engine.cancel()
+    }
+
+    // ---- Scores from recordings ------------------------------------------------------------
+
+    /**
+     * Writes the ABC score of a recording with the SheetSage2 transcriber. The score is kept in the
+     * outputs folder under scores/. Returns why it did not start, or null.
+     */
+    fun transcribe(recording: Uri, cpuThreads: Int): String? {
+        if (generationRunning) return "another job is already running"
+        if (transferRunning) return "wait for the model transfer to finish"
+        ModelManifest.TRANSCRIBER.firstOrNull { !installer.installed(it) }
+            ?.let { return "${it.fileName} is not installed and verified (section 3)" }
+        decoding = true
+        decodeCancel = false
+        generation = Generation("Reading the recording", null, SystemClock.elapsedRealtime(), emptyList(), transcription = true)
+        KeepAliveService.start(app, this)
+        changed()
+        val wav = File(app.cacheDir, "recording.wav")
+        val out = File(File(outputs, "scores"), SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date()) + ".abc")
+        io.execute {
+            val error = try {
+                diag.step("transcribe.decode") { put("seconds", RecordingDecoder.toWav(app, recording, wav) { decodeCancel }) }
+                null
+            } catch (e: Exception) {
+                e.message ?: e.javaClass.simpleName
+            }
+            main.post {
+                decoding = false
+                if (error != null || decodeCancel) {
+                    wav.delete()
+                    transcriptionDone(EngineResult(false, if (decodeCancel) "cancelled" else "recording", error ?: "cancelled",
+                        null, null, null, 0.0, false, false, ""))
+                } else {
+                    engine.transcribe(wav, installer.file(ModelManifest.SHEETSAGE2_Q8_0), out, cpuThreads, transcriptionListener(wav))
+                }
+            }
+        }
+        return null
+    }
+
+    private fun transcriptionListener(wav: File) = object : EngineListener {
+        override fun onProgress(progress: EngineProgress) {
+            generation = generation?.copy(stage = progress.stage.label, fraction = progress.fraction)
+            changed()
+        }
+
+        override fun onLine(line: String) {
+            generation = generation?.let { it.copy(lines = (it.lines + line).takeLast(12)) }
+            changed()
+        }
+
+        override fun onFinished(result: EngineResult) {
+            wav.delete()
+            transcriptionDone(result)
+        }
+    }
+
+    private fun transcriptionDone(result: EngineResult) {
+        generation = generation?.copy(stage = if (result.ok) "done" else "failed", result = result)
+        changed()
+        KeepAliveService.stopIfIdle(app, this)
+    }
 
     /** One line for the keep-alive notification. */
     fun statusLine(): String = when {
         generationRunning -> generation?.let { g ->
-            "Generating: ${g.stage}" + (g.fraction?.let { " ${(it * 100).toInt()}%" } ?: "")
+            (if (g.transcription) "Score from a recording: " else "Generating: ") + g.stage + (g.fraction?.let { " ${(it * 100).toInt()}%" } ?: "")
         } ?: "Generating"
         transferRunning -> transfer?.let { t ->
             t.label + if (t.total > 0) " ${t.done * 100 / t.total}%" else ""

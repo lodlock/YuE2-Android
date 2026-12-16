@@ -28,6 +28,7 @@
 #include "backend.h"
 #include "pipeline.h"
 #include "request.h"
+#include "sheetsage.h"
 #include "version.h"
 
 #define TAG "YuE2Engine"
@@ -216,7 +217,8 @@ static std::string generate(const std::string & request_json,
                             int                 end_stop,
                             int                 outro_start,
                             const std::string & outro_json,
-                            int                 outro_from) {
+                            int                 outro_from,
+                            int                 rest_limit) {
     Yue2Request r;
     request_init(&r);
     if (!request_parse_json(&r, request_json.c_str())) return failure("request", "request JSON rejected by yue2.cpp");
@@ -276,7 +278,7 @@ static std::string generate(const std::string & request_json,
     yue2_end_start = end_start;
     yue2_end_stop = end_stop;
     yue2_end_forced = false;
-    yue2_outro_begin(outro_start);
+    yue2_outro_begin(outro_start, rest_limit);
     if (outro_start > 0) {
         fprintf(stderr, "[Ending] the score has no singing from %.1f s: an outro that sings is drawn again\n", outro_start / 25.0);
     }
@@ -353,19 +355,39 @@ static std::string generate(const std::string & request_json,
            "\"}";
 }
 
+// A recording (WAV or MP3) to an ABC score in YuE2's own two-voice format, with yue2.cpp's SheetSage2
+// transcriber. CPU only: its graphs have not been tried on the NPU. Cannot be cancelled from inside;
+// the service ends the process instead.
+static std::string transcribe(const std::string & model_path, const std::string & audio_path, const std::string & out_path) {
+    backend_load();
+    backend_set_device("CPU");
+    fprintf(stderr, "[Engine] transcriber on the CPU\n");
+    int                T = 0, sr = 0;
+    float *            planar = audio_read(audio_path.c_str(), &T, &sr);
+    std::vector<float> audio;
+    if (!planar || !mert_mono_24k(planar, T, sr, &audio)) return failure("audio", "the recording could not be read");
+    SheetSage2 m;
+    if (!ss2_load(&m, model_path.c_str())) return failure("load_transcriber", "the transcriber did not load (see log)");
+    DebugDumper dump;
+    debug_init(&dump, nullptr);
+    std::string abc, error;
+    const bool  ok = ss2_transcribe(&m, audio.data(), (int) audio.size(), false, &abc, &error, &dump);
+    ss2_free(&m);
+    if (!ok) return failure("transcribe", error.empty() ? "no score could be written (see log)" : error);
+    if (!write_text(out_path, abc)) return failure("write", "cannot write the score");
+    char nums[64];
+    snprintf(nums, sizeof(nums), "\"seconds\":%.3f", (double) audio.size() / 24000.0);
+    return "{\"ok\":true,\"device\":\"CPU\",\"score_generated\":true," + std::string(nums) + ",\"score\":\"" +
+           json_escape(out_path) + "\"}";
+}
+
 // ---- JNI --------------------------------------------------------------------------------------
 
-extern "C" JNIEXPORT jstring JNICALL
-Java_com_postcog_yue2_runtime_engine_NativeEngine_nativeGenerate(JNIEnv * env, jclass, jstring request_json,
-                                                                  jstring model_path, jstring vae_path,
-                                                                  jstring out_base, jint max_seq, jint cpu_threads,
-                                                                  jstring device_mode, jint split_layer,
-                                                                  jint end_start, jint end_stop, jint outro_start,
-                                                                  jstring outro_json, jint outro_from,
-                                                                  jobject listener) {
-    if (g_busy.exchange(true)) return env->NewStringUTF(failure("busy", "a generation is already running").c_str());
+// Runs one job with its stderr going to the listener, and turns exceptions into a failure result.
+template <typename Job> static jstring run_job(JNIEnv * env, jobject listener, int cpu_threads, Job job) {
+    if (g_busy.exchange(true)) return env->NewStringUTF(failure("busy", "another job is already running").c_str());
     g_cancel = false;
-    yue2_cpu_threads_override = cpu_threads > 0 ? (int) cpu_threads : 0;  // see CMakeLists.txt
+    yue2_cpu_threads_override = cpu_threads > 0 ? cpu_threads : 0;  // see CMakeLists.txt
 
     jclass    cls     = env->GetObjectClass(listener);
     jmethodID on_line = env->GetMethodID(cls, "onLine", "([B)V");
@@ -376,9 +398,7 @@ Java_com_postcog_yue2_runtime_engine_NativeEngine_nativeGenerate(JNIEnv * env, j
 
     std::string result;
     try {
-        result = generate(jstr(env, request_json), jstr(env, model_path), jstr(env, vae_path), jstr(env, out_base),
-                          (int) max_seq, jstr(env, device_mode), (int) split_layer, (int) end_start, (int) end_stop, (int) outro_start,
-                          jstr(env, outro_json), (int) outro_from);
+        result = job();
     } catch (const std::bad_alloc &) {
         result = failure("memory", "out of memory (std::bad_alloc)");
     } catch (const std::exception & e) {
@@ -390,6 +410,30 @@ Java_com_postcog_yue2_runtime_engine_NativeEngine_nativeGenerate(JNIEnv * env, j
     env->DeleteGlobalRef(global);
     g_busy = false;
     return env->NewStringUTF(result.c_str());
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_postcog_yue2_runtime_engine_NativeEngine_nativeGenerate(JNIEnv * env, jclass, jstring request_json,
+                                                                  jstring model_path, jstring vae_path,
+                                                                  jstring out_base, jint max_seq, jint cpu_threads,
+                                                                  jstring device_mode, jint split_layer,
+                                                                  jint end_start, jint end_stop, jint outro_start,
+                                                                  jstring outro_json, jint outro_from, jint rest_limit,
+                                                                  jobject listener) {
+    return run_job(env, listener, (int) cpu_threads, [&] {
+        return generate(jstr(env, request_json), jstr(env, model_path), jstr(env, vae_path), jstr(env, out_base),
+                        (int) max_seq, jstr(env, device_mode), (int) split_layer, (int) end_start, (int) end_stop,
+                        (int) outro_start, jstr(env, outro_json), (int) outro_from, (int) rest_limit);
+    });
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_postcog_yue2_runtime_engine_NativeEngine_nativeTranscribe(JNIEnv * env, jclass, jstring model_path,
+                                                                    jstring audio_path, jstring out_path,
+                                                                    jint cpu_threads, jobject listener) {
+    return run_job(env, listener, (int) cpu_threads, [&] {
+        return transcribe(jstr(env, model_path), jstr(env, audio_path), jstr(env, out_path));
+    });
 }
 
 extern "C" JNIEXPORT void JNICALL Java_com_postcog_yue2_runtime_engine_NativeEngine_nativeCancel(JNIEnv *, jclass) {

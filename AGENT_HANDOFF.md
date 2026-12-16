@@ -95,6 +95,42 @@ heard the 165.2 s song: instrumental outro, then the chorus came back at 2:42 an
   try in one of the ten songs, so use the last section only.
   Only this one song was tested end to end. Phone cost is an estimate: about 10 s per redraw plus about 13 s to
   put the song back.
+- **Second round, after the owner's listening (built locally, 95 tests pass, GPU only; not on the phone).**
+  All in `yue2_outro.h`:
+  - Held last word: the cut now falls in the gap after the last line (the most instrumental 0.8 s around the
+    last sung note, `yue2_outro_gap`). It matches the recogniser's end of the last line within about 1 s in
+    9 of 10 takes; a fixed 4 s landed inside the line.
+  - Words in the final second: a 0.6 s window is checked in the last 1.4 s before the stop.
+  - Lost last verse (seed 9): its interlude ran 30 s instead of 8. When nothing is sung for the score's longest vocal
+    rest (`EndingPlan.restFrames`) plus 4 s, the song is drawn again from 1 s (then 4 s) before the rest. Starting
+    inside the rest failed 6 of 6. The trigger fired on the 2 real cases among 90 takes and on no other.
+  - Result: seeds 0 to 19 (seed 9 with the final rest rule) and 20 new seeds: 40 of 40 keep a full outro; the
+    detector finds no singing in them. The recogniser still reports words in the last moment of a few songs
+    with impossible timings (many words in one instant); the owner heard none in the one such song they played.
+    Seed 9 sings everything on time now.
+  - **Owner's verdict on seven of them:** seeds 0 and 8 fixed; seed 22 "all around pretty good"; both `[Instrumental]`
+    samples "work well"; seed 9 has its verse back and a nice ending, but **an extra line is sung after the last verse**
+    (from about 142.5 s: the lyrics ended 4 s before the score's last note, and singing is only refused after that
+    note); seed 26 loses the whole last verse, as measured.
+  - **Open:** seed 26 repeats a section before the interlude, runs one section late and loses its last lines. A take that
+    sings the wrong section cannot be seen by a sung/instrumental check. About 1 in 40.
+  - **Not covered:** a song whose score the model writes itself has no `EndingPlan` (the app does not know the score when the
+    job starts), so none of these checks run for it.
+- **Outro label (owner's idea), 10 fresh songs each, no redraw, judged by the detector:** `[Interlude]` in lyrics and
+  score 10 of 10 sing; lyrics only 9; `[Interlude]` + `[End]` 9; `[Instrumental Break]` + `% interlude` 7; `[Instrumental
+  Break]` in both 6; `[Instrumental]` in both 5. `[Outro]`: 20 of 20 in the redraw test. With `[Instrumental]` and the
+  redraw, 8 of 8 songs kept a clean outro and 4 needed no redraw, but one sang its lyrics far too fast and repeated. The app
+  does not change the user's labels.
+- **Scores (new, built, NOT run on the phone):**
+  - "Score" on every song in My songs and "Show score (ABC)" after a job: view, copy, share, or put into section 2. Covers
+    scores the model wrote (they were already saved as `song.abc`).
+  - "Score from a recording…" in section 2, also offered for a saved song without a score: `RecordingDecoder` (MediaCodec
+    to WAV, 10 minutes at most), then `nativeTranscribe` (yue2.cpp's SheetSage2 + MERT, CPU only). Two optional
+    models, 1.0 GB, same pinned repository and CC BY-NC licence. Cancel ends the engine process. Scores are kept in
+    `outputs/scores/`; there is no list of them in the app yet.
+  - Host check on one generated 160 s song: key right, 123 instead of 121 bpm, 359 of 442 sung notes at the right beat and
+    pitch (a semitone off, as a chance level: 106), accepted by `NativeAbc`. Repeated sections are not all named. Desktop
+    CPU: 96 s, 4.9 GB peak. Phone time and memory are unknown.
 - Host tests run about 20 times faster on an NVIDIA GPU: configure `tools/host-harness` with
   `-DGGML_CUDA=ON`.
 
@@ -129,7 +165,7 @@ only then ends properly. The owner listened to the 190 s song: it sounds good, b
 - Open: nobody has heard it yet, and only one song was tested.
 
 **Next actions, in order**
-1. Ending: install the local build on the phone and make the owner's song (ask first). Look for the `[Ending]`
+1. Seed 9's extra line and seed 26's lost verse (above), then: install the local build on the phone and make the owner's song (ask first). Look for the `[Ending]`
    lines, the time of each redraw and of putting the song back, and any NPU memory failure there; the
    owner listens to the outro and to the join before the last sung note.
 2. Keep what a cancelled song had already produced, if it can be rendered.

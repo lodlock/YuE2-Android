@@ -38,6 +38,7 @@ class EngineSections(
     private val a: MainActivity,
     private val songInput: () -> SongInput,
     private val loadSong: (SongRequest) -> Unit,
+    private val loadScore: (String) -> Unit,
 ) {
     /** What section 2 holds; seed is null when it is not a whole number. */
     data class SongInput(val style: String, val lyrics: String, val cot: com.postcog.yue2.core.protocol.Cot, val seed: Long?, val abc: String)
@@ -63,6 +64,7 @@ class EngineSections(
     private lateinit var genOut: TextView
     private lateinit var linesOut: TextView
     private lateinit var resultRow: View
+    private lateinit var scoreRow: View
     private lateinit var libraryCol: LinearLayout
     private var libraryShown: List<String>? = null
     private var libraryAll = false
@@ -73,7 +75,8 @@ class EngineSections(
         col.addView(a.note(
             "Model files are downloaded only when you tap Download, from ${ModelManifest.SOURCE.repo} at a fixed " +
                 "revision (${ModelManifest.SOURCE.revision.take(10)}), and are accepted only if their SHA-256 matches. " +
-                "You can also import a file you already have. Weights: ${ModelManifest.SOURCE.license}. You need one backbone and the VAE.",
+                "You can also import a file you already have. Weights: ${ModelManifest.SOURCE.license}. You need one backbone and the VAE; the two " +
+                "optional files are only for getting a score from a recording.",
         ))
         freeOut = a.note("").also { col.addView(it) }
         for (asset in ModelManifest.ALL) {
@@ -170,12 +173,13 @@ class EngineSections(
         resultRow = a.row(
             a.button("Play / stop") { playOrStop() },
             a.button("Share audio") { shareResult { it.audio } },
-            a.button("Share score (ABC)") { shareResult { it.score } },
         ).also { col.addView(it) }
+        scoreRow = a.row(a.button("Show score (ABC)") { jobs.generation?.result?.score?.let(::showScore) }).also { col.addView(it) }
 
         col.addView(a.heading("5. My songs"))
         col.addView(a.note("Every finished song is kept here until you delete it. “Use as base” loads its style, lyrics, " +
-            "score and seed back into section 2. Uninstalling the app removes these songs; “Save to Music” makes a copy that stays."))
+            "score and seed back into section 2. “Score” shows the ABC it was sung from, yours or the one the model wrote; " +
+            "for a song made without a score it offers to write one down from the audio. Uninstalling the app removes these songs; “Save to Music” makes a copy that stays."))
         libraryCol = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }.also { col.addView(it) }
     }
 
@@ -238,18 +242,23 @@ class EngineSections(
         genOut.text = when {
             g == null -> "Nothing generated yet."
             running -> "⏳ ${g.stage} · ${elapsed(g.startedAt)}" + (g.fraction?.let { " · ${(it * 100).toInt()}% of this stage" } ?: "")
+            g.result?.ok == true && g.transcription ->
+                "✅ Score written in ${elapsed(g.startedAt)} from ${"%.1f".format(g.result.seconds)} s of audio: tap “Show score”. " +
+                    "It is the transcriber's best guess, so check it by ear."
             g.result?.ok == true -> g.result.let { r ->
                 "✅ Done in ${elapsed(g.startedAt)}: ${"%.1f".format(r.seconds)} s of audio on ${deviceName(r.device)}" +
                     (if (r.truncated) "\nThe length cap came before the model ended the song" +
                         (if (r.fadedSeconds > 0) "; the last ${"%.0f".format(r.fadedSeconds)} s fade out." else ".") +
                         " A longer duration lets it reach its own ending." else "\nThe model ended the song itself.") +
-                    (if (r.scoreGenerated) "\nThe model wrote its own score (Share score to see it)." else "") +
+                    (if (r.scoreGenerated) "\nThe model wrote its own score: tap “Show score” to see, copy or reuse it." else "") +
                     (if (r.timingSummary.isNotEmpty()) "\n\n" + r.timingSummary else "")
             }
             else -> "❌ Failed at ${g.result?.stage}: ${g.result?.error}"
         }
         linesOut.text = g?.lines?.joinToString("\n").orEmpty()
-        resultRow.visibility = if (g?.result?.ok == true) View.VISIBLE else View.GONE
+        val done = g?.result?.takeIf { it.ok }
+        resultRow.visibility = if (done?.audio != null) View.VISIBLE else View.GONE
+        scoreRow.visibility = if (done?.score != null) View.VISIBLE else View.GONE
         if (!running) renderLibrary()
     }
 
@@ -275,6 +284,10 @@ class EngineSections(
             libraryCol.addView(a.row(
                 a.button("Play / stop") { a.player.toggle(s.audio) },
                 a.button("Use as base") { useAsBase(s.id) },
+                a.button("Score") {
+                    val score = s.score
+                    if (score != null) showScore(score) else offerTranscription(s.audio)
+                },
                 a.button("Save to Music") { saveToMusic(s) },
                 a.button("Share") { share(s.audio) },
                 a.button("Delete") { confirmDeleteSong(s.id, date) },
@@ -282,6 +295,62 @@ class EngineSections(
         }
         if (songs.size > LIBRARY_FIRST) libraryCol.addView(a.button(
             if (libraryAll) "Show fewer" else "Show all ${songs.size} songs") { libraryAll = !libraryAll; renderLibrary(force = true) })
+    }
+
+    // ---- Scores ----------------------------------------------------------------------------
+
+    /** Shows a score that can be copied, shared, or put into section 2. */
+    private fun showScore(file: File) {
+        val abc = try { file.readText() } catch (e: Exception) {
+            a.toast("Could not read the score: ${e.message}")
+            return
+        }
+        diag.info("score.show", "score shown", mapOf("abc_chars" to abc.length))
+        val text = a.output().apply { this.text = abc; setHorizontallyScrolling(true) }
+        val buttons = a.row(
+            a.button("Copy") {
+                a.getSystemService(android.content.ClipboardManager::class.java)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("ABC score", abc))
+                a.toast("Score copied")
+            },
+            a.button("Share") { share(file) },
+        )
+        android.app.AlertDialog.Builder(a)
+            .setTitle("Score (ABC)")
+            .setView(LinearLayout(a).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(a.dp(16), a.dp(8), a.dp(16), 0)
+                addView(buttons)
+                addView(android.widget.ScrollView(a).apply { addView(text) })
+            })
+            .setPositiveButton("Use in section 2") { _, _ ->
+                loadScore(abc)
+                a.toast("Score loaded into section 2. Style and lyrics are unchanged.")
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun offerTranscription(audio: File) {
+        android.app.AlertDialog.Builder(a)
+            .setMessage("This song was made without a score. Write one down from its audio? It runs on the CPU and takes several minutes.")
+            .setPositiveButton("Write score") { _, _ -> transcribe(android.net.Uri.fromFile(audio)) }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    /** Starts writing the score of a recording; the result appears in section 4. */
+    fun transcribe(recording: android.net.Uri) {
+        askNotifications()
+        val err = jobs.transcribe(recording, THREADS[threadsSpinner.selectedItemPosition])
+        if (err != null) {
+            diag.warn("transcribe", "not started", mapOf("reason" to err))
+            a.toast("Not started: $err")
+        } else {
+            a.player.stop()
+            a.toast("Started. Progress and the score appear in section 4.")
+        }
+        render()
     }
 
     private fun useAsBase(id: String) {

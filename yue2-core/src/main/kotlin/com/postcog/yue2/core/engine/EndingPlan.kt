@@ -26,6 +26,11 @@ public data class EndingPlan(
      */
     val outroRequest: SongRequest? = null,
     val outroFromFrame: Int = 0,
+    /**
+     * The longest rest in the score's vocal before its last note, at least [MIN_REST_SECONDS]. When a song goes
+     * much longer than this without singing, the engine draws it again from there.
+     */
+    val restFrames: Int = 0,
 ) {
     public companion object {
         /** How long the model gets to pick the moment: up to the score's end, or after a song sung to its end. */
@@ -41,6 +46,8 @@ public data class EndingPlan(
 
         /** A shorter outro is not checked for singing (the engine needs 2.5 s to notice it). */
         public const val MIN_OUTRO_SECONDS: Double = 4.0
+
+        public const val MIN_REST_SECONDS: Double = 4.0
 
         /** Null when off, without a score, or when the length cap comes before the score's end. */
         public fun of(request: SongRequest, options: EngineOptions): EndingPlan? {
@@ -58,10 +65,17 @@ public data class EndingPlan(
             val stop = maxOf(close, start + WINDOW_SECONDS)
             val outro = if (stop - lastSung >= MIN_OUTRO_SECONDS) lastSung else 0.0
             fun frames(s: Double) = s * EngineRequest.FRAME_RATE
+            var sungTo = 0.0
+            var longestRest = MIN_REST_SECONDS
+            for (n in score.voice("Vocal").notes) {
+                longestRest = maxOf(longestRest, seconds(n.onset) - sungTo)
+                sungTo = maxOf(sungTo, seconds(n.onset + n.duration))
+            }
             val short = if (outro > 0) OutroRequest.of(request, score, lastSung) else null
             return EndingPlan(
                 ceil(frames(start)).toInt(), floor(frames(stop)).toInt(), ceil(frames(outro)).toInt(),
                 short?.request, short?.let { ceil(frames(it.startSeconds)).toInt() } ?: 0,
+                ceil(frames(longestRest)).toInt(),
             )
         }
     }

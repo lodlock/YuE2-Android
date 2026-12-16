@@ -57,6 +57,16 @@ class EndingPlanTest {
         assertEquals("K:C", EndingPlan.of(keyed, EngineOptions(60.0))!!.outroRequest!!.abc!!.lines()[7])
     }
 
+    @Test fun findsTheLongestRestBetweenSungNotes() {
+        val o = EngineOptions(90.0)
+        assertEquals(100, EndingPlan.of(song, o)!!.restFrames) // no long rest: the 4 s minimum
+        assertEquals(100, EndingPlan.of(withOutro(4), o)!!.restFrames) // the outro does not count
+        val verse = Samples.ABC.substring(Samples.ABC.indexOf("% verse"), Samples.ABC.indexOf("% chorus"))
+        val interlude = withOutro(4).let { it.copy(abc = it.abc + verse) }
+        // four bars of outro, now an interlude, and the half-beat rests around it
+        assertEquals(kotlin.math.ceil(4 * bar).toInt(), EndingPlan.of(interlude, o)!!.restFrames)
+    }
+
     @Test fun noShortRequestWhenItCannotBeCut() {
         val o = EngineOptions(60.0)
         assertNull(EndingPlan.of(withOutro(1), o)!!.outroRequest) // too short to check for singing

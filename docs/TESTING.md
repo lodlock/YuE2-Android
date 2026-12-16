@@ -110,7 +110,17 @@ Outro redraw (not yet run on the phone): use a song with your own ABC, `% sectio
 `[Section]` lyrics and an instrumental outro of at least 4 s. The log shows `[Ending] short outro prompt`. If the
 model sings in the outro it adds `singing in the instrumental outro ... drawing again` (with the try number) and
 `outro drawn again ... put back in memory`. Listen for: no singing after the last line, a smooth
-join about 4 s before the last sung note, and a full outro.
+join right after the last line, the whole last verse, and a full outro. `an instrumental part runs on`
+means an interlude went on too long and the song was drawn again from just before it.
+
+## What to test (scores)
+
+1. Section 5: **Score** on a song shows its ABC. **Copy**, **Share** and **Use in section 2** should work. Also make a short
+   song in *full* mode with an empty ABC box: its score, written by the model, should appear the same way.
+2. Section 3: download the two optional files (MERT and SheetSage2, 1.0 GB together).
+3. Section 2: **Score from a recording…**, pick a song file. Progress is in section 4; it runs on the CPU and may
+   take several minutes. Then **Show score**, **Use in section 2**, **Check song**. Note the time and whether the melody is right.
+4. Start another one and tap **Cancel**: it should stop at once and say it was cancelled.
 
 ## What to test (My songs)
 

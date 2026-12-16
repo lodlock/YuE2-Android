@@ -27,16 +27,45 @@ import java.util.concurrent.atomic.AtomicBoolean
 public class Yue2EngineService : Service() {
     private val busy = AtomicBoolean(false)
     @Volatile private var jobRan = false
+    @Volatile private var transcribing = false
 
     private val messenger = Messenger(object : Handler(Looper.getMainLooper()) {
         override fun handleMessage(msg: Message) {
             when (msg.what) {
                 EngineProtocol.MSG_GENERATE -> start(msg.data, msg.replyTo)
-                EngineProtocol.MSG_CANCEL -> if (NativeEngine.loadError == null) NativeEngine.nativeCancel()
+                EngineProtocol.MSG_TRANSCRIBE -> transcribe(msg.data, msg.replyTo)
+                // The transcriber has no cancel point: end this process, which holds nothing worth keeping
+                EngineProtocol.MSG_CANCEL -> if (transcribing) Process.killProcess(Process.myPid()) else if (NativeEngine.loadError == null) NativeEngine.nativeCancel()
                 else -> super.handleMessage(msg)
             }
         }
     })
+
+    private fun transcribe(data: Bundle, reply: Messenger?) {
+        if (reply == null) return
+        if (!busy.compareAndSet(false, true)) {
+            send(reply, EngineProtocol.MSG_RESULT, EngineProtocol.KEY_RESULT,
+                """{"ok":false,"stage":"service","error":"engine is busy with another job"}""")
+            return
+        }
+        jobRan = true
+        transcribing = true
+        Thread({
+            val result = try {
+                NativeEngine.loadError?.let { err -> """{"ok":false,"stage":"load_library","error":${quote(err)}}""" }
+                    ?: NativeEngine.nativeTranscribe(
+                        data.getString(EngineProtocol.KEY_MODEL)!!,
+                        data.getString(EngineProtocol.KEY_AUDIO)!!,
+                        data.getString(EngineProtocol.KEY_OUT_BASE)!!,
+                        data.getInt(EngineProtocol.KEY_THREADS),
+                    ) { line -> send(reply, EngineProtocol.MSG_LINE, EngineProtocol.KEY_LINE, String(line, Charsets.UTF_8)) }
+            } catch (t: Throwable) {
+                """{"ok":false,"stage":"service","error":${quote("${t.javaClass.simpleName}: ${t.message}")}}"""
+            }
+            send(reply, EngineProtocol.MSG_RESULT, EngineProtocol.KEY_RESULT, result)
+            busy.set(false)
+        }, "yue2-transcriber").apply { priority = Thread.MAX_PRIORITY }.start()
+    }
 
     override fun onBind(intent: Intent): IBinder = messenger.binder
 
@@ -68,6 +97,7 @@ public class Yue2EngineService : Service() {
                     data.getInt(EngineProtocol.KEY_OUTRO_START, 0),
                     data.getString(EngineProtocol.KEY_OUTRO_REQUEST) ?: "",
                     data.getInt(EngineProtocol.KEY_OUTRO_FROM, 0),
+                    data.getInt(EngineProtocol.KEY_REST, 0),
                 ) { line -> send(reply, EngineProtocol.MSG_LINE, EngineProtocol.KEY_LINE, String(line, Charsets.UTF_8)) }
             } catch (t: Throwable) {
                 """{"ok":false,"stage":"service","error":${quote("${t.javaClass.simpleName}: ${t.message}")}}"""
@@ -162,12 +192,14 @@ public class Yue2EngineService : Service() {
 internal object EngineProtocol {
     const val MSG_GENERATE = 1
     const val MSG_CANCEL = 2
+    const val MSG_TRANSCRIBE = 3
     const val MSG_LINE = 10
     const val MSG_RESULT = 11
 
     const val KEY_REQUEST = "request"
     const val KEY_MODEL = "model"
     const val KEY_VAE = "vae"
+    const val KEY_AUDIO = "audio"
     const val KEY_OUT_BASE = "out_base"
     const val KEY_MAX_SEQ = "max_seq"
     const val KEY_THREADS = "cpu_threads"
@@ -180,6 +212,7 @@ internal object EngineProtocol {
     const val KEY_OUTRO_START = "outro_start"
     const val KEY_OUTRO_REQUEST = "outro_request"
     const val KEY_OUTRO_FROM = "outro_from"
+    const val KEY_REST = "rest"
     const val KEY_LINE = "line"
     const val KEY_RESULT = "result"
 }

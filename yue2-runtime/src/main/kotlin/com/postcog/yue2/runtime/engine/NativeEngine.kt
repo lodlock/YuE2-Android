@@ -37,6 +37,17 @@ internal object NativeEngine {
         /** The request cut to its last sung section ([EndingPlan.outroRequest]), "" = none, and that section's first frame. */
         outroRequestJson: String,
         outroFromFrame: Int,
+        /** The longest rest in the score's vocal; a song silent for much longer is redrawn from there. 0 = off. */
+        restFrames: Int,
+        listener: LineListener,
+    ): String
+
+    /** A WAV or MP3 recording to an ABC score at [outPath]; MERT must lie beside [modelPath] (SheetSage2). CPU only. */
+    @JvmStatic external fun nativeTranscribe(
+        modelPath: String,
+        audioPath: String,
+        outPath: String,
+        cpuThreads: Int,
         listener: LineListener,
     ): String
 
