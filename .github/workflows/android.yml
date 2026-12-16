@@ -1,20 +1,24 @@
 name: Build test APK
 
+# Builds, tests and publishes the dev-latest test APK, only when asked: push a commit whose message
+# contains [apk]. Any other push shows up as a skipped run and uses no build minutes. (The manual
+# "Run workflow" button needs this file on the default branch.)
 on:
   push:
     branches: [main, "claude/**"]
-  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: write
 
 concurrency:
-  group: build-${{ github.ref }}
+  # A push that builds nothing gets a group of its own, so it never cancels a running build.
+  group: build-${{ (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[apk]')) && github.ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:
   build:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[apk]')
     runs-on: ubuntu-latest
     timeout-minutes: 75
     env:
@@ -103,7 +107,6 @@ jobs:
       # bookmark a single download link:
       # https://github.com/<owner>/<repo>/releases/download/dev-latest/yue2-lab.apk
       - name: Publish dev-latest
-        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
