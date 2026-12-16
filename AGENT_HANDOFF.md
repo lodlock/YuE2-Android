@@ -1,6 +1,6 @@
 # Agent handoff
 
-## Current state: milestone 4 (Hexagon NPU): build 16 run on the phone; build 17+ fixes need a phone run
+## Current state: milestone 4 (Hexagon NPU): build 21 short tests pass on the phone, one and two sessions; 190 s song done on one session, ending still not reached
 
 - **Owner decision (15 Dec 2026):** "option 1": the public APK ships the Hexagon-built DSP
   libraries; distribution clearance is a separate row, still **pending** (ROADMAP, NOTICE).
@@ -115,7 +115,56 @@ more room). (5) The phone was charging, which adds heat.
   audio stops abruptly; the result says `truncated: true` (4,175 frames = the 167 s cap; score
   nominal 162.6 s; "Use score length" then set nominal + 4 s).
 
-### Build 17+ (`592772d`, `6eb7fe2`, this commit): not yet on the phone
+### Physical evidence: build 21 (`a4c9e46`, CI run #21; session 20261215-203129-cc29, over adb)
+
+APK from dev-latest (SHA-256 `58d2b44c…85c8`, dev-key signer `b5970d79…c93b`, four HTP libraries),
+installed with `adb install -r`; the three models survived. Charging over USB, thermal status 0
+throughout, battery 27.9 to 29.9 °C.
+
+Quick speed test (built-in sample, 5 s, 8 steps, Q5_K_M, NPU only, Burst, 8 threads), three runs each,
+in the order One, Two, One, Two, Two, One:
+
+| Sessions | Total (s) | LM decode (ms/token) | NAR (ms/step) | VAE (ms) |
+|---|---|---|---|---|
+| One (HTP0) | 8.68 / 7.25 / 6.78 | 20.6 / 20.6 / 20.6 | 158 / 162 / 155 | 500 / 466 / 489 |
+| Two (HTP0+HTP1) | 8.37 / 6.98 / 6.66 | 19.8 / 19.4 / 19.9 | 158 / 155 / 161 | 507 / 678 / 487 |
+
+- Totals fall with run order because model loading gets faster (LM load 1.6 s → 0.35 s). One and Two
+  are within run-to-run spread on this short test. Build 16 was 10.5 s.
+- One: LM 127/127 and NAR 144/144 matmuls on HTP0, 1 split each (Y-21 fixed). VAE 13 splits
+  (was 77), only COL2IM_1Dx6 on the CPU (Y-22 fixed).
+- Two: HTP1 opened (virtual session 1, vmem 3,347,095,552), split layer 11. LM matmuls 50 HTP0 +
+  77 HTP1, NAR 59 + 85, 2 splits each, none on the CPU. Buffers: LM 722.3 / 682.3 MB, KV 88 / 136 MB,
+  NAR 410.3 / 626.4 MB.
+- Each mode is repeatable (three identical MP3 hashes), but One and Two give different audio (Y-26).
+- The LM's Q5_K_M buffer is 1,404.7 MB against the pre-flight's 1,300 (Y-27).
+- Pre-flight, owner's song at Q8_0, Automatic: 167 s one session (2,841 of 3,192 MB); 300 s one
+  session (3,177); 360 s two sessions (split 12, 1,620 / 1,718 MB + 256 each). Estimates only: no
+  Q8_0 job has run on this build. "Use score length" gives 188 s.
+- FLAC: 10 s excerpts of the owner's song (8 steps, Q5_K_M, One): flac16 894,738 B, flac24
+  1,922,740 B; 48 kHz stereo, both decode cleanly in ffmpeg. Share opens the chooser (type
+  `audio/flac` is from the code, not observed).
+- `[Ending]` and the fade were logged on every run (all cut by the cap). A song that ends by itself
+  has not been seen yet.
+- No line of the owner's style, lyrics or ABC (98 lines of 16+ characters checked) is in the log.
+- Nobody has listened to this audio.
+
+Owner's song, 190 s, Q8_0, Sustained, one session (Automatic), 32 steps, charging over USB:
+
+| Total | Prefill | Decode | NAR (s/step, two chunks) | VAE | Thermal |
+|---|---|---|---|---|---|
+| **582.3 s** (3.06 s per audio second) | 2.5 s | 58.2 ms/token (4,750) | 5.11, 2.77 | 34.4 s | 0 until 436 s, light from 451 s, moderate from 529 s to the end; battery 28.2 → 36.5 °C |
+
+- LM 113/113 and NAR 116/116 matmuls on HTP0. The VAE logged two graph shapes: 13 splits (only
+  COL2IM_1D on the CPU) and 77 splits (`ADDx14 COL2IM_1Dx6 MULx28` on the CPU), see Y-22.
+- The song did **not** end by itself: cut at 190 s (`truncated`), last 3 s faded. A chroma comparison
+  suggests about 156 to 180 s repeats 125 to 149 s. Nobody has listened to it.
+- 188 s failed at once on build 21: `prefix 3731 + budget 4700 + end exceeds context 8192` (Y-28).
+  Fixed; a local build with the fix got past that check at 188 s (max_seq 10,240, prompt prefilled)
+  and was then cancelled on purpose. No full song has run with the fix.
+- 360 s on two sessions was not run: the 190 s run reached thermal "moderate".
+
+### Build 17+ (`592772d`, `6eb7fe2`, `8d7fc35`): design notes
 
 - `yue2-lm-head-window.patch` (patch to the build copy of yue2.cpp `src/qwen3-lm.h`, ours, MIT):
   when the model does not write its own score (`cot` off, or ABC supplied), load only the 32,769
@@ -169,11 +218,11 @@ more room). (5) The phone was charging, which adds heat.
 
 | Row | State |
 |---|---|
-| Source tests | pass (67, this commit, cloud JDK 21) |
+| Source tests | pass (81: the earlier set plus the Y-28 test, JDK 21) |
 | Native build | pass (local, NDK 30 + Hexagon SDK 6.7.0.1, patched ggml + yue2 src patches) |
-| APK build/signature | CI run #17 (`592772d`), #18 (`21f7fb5`), #19 (`8d7fc35`) pass |
-| Installed app | build 16 installed on OnePlus 15 |
-| Physical inference on NPU | pass (build 16): speed test 10.5 s; owner song 167 s at Q8_0 in 535 s on HTP0 except the LM head matmul (fixed in 17+, unverified); listening: no hiss, ending repeats then cuts |
+| APK build/signature | CI run #17 (`592772d`), #18 (`21f7fb5`), #19 (`8d7fc35`), #20 (`52423e4`), #21 (`a4c9e46`) pass |
+| Installed app | local build on top of `a4c9e46` with the Y-28 fix (Hexagon SDK, dev key) on OnePlus 15 |
+| Physical inference on NPU | pass (build 16): speed test 10.5 s; owner song 167 s at Q8_0 in 535 s; listening: no hiss, ending repeats then cuts. Build 21: speed test passes on one session (6.8–8.7 s) and two (6.7–8.4 s), every LM/NAR matmul on the NPU; 190 s at Q8_0 in 582 s on one session. Full song on two sessions not run; not listened to |
 | Resource acceptance | not met yet: Sustained keeps thermal at moderate on 167 s; 6 min at Q8_0/fp16 does not fit one DSP session |
 | Distribution clearance (DSP libraries) | **pending** |
 | Integration acceptance (LODNARB) | not started |
@@ -329,17 +378,15 @@ yue2.cpp, llama.cpp docs) and the fixture generator script. Nothing was written 
 
 1. Distribution clearance for the Hexagon DSP libraries (Qualcomm SDK terms); pending, does not
    block testing.
-2. A phone run of build 17+ (docs/TESTING.md, "build 17").
+2. Go-ahead for the 360 s song on two sessions, given that 190 s reached thermal "moderate".
 3. Optional: the owner's MP3 of the build 16 song, if they choose to share it, to locate where
    the repeat starts (never committed).
 
 ## Next action
 
-1. Phone run of build 17+ (TESTING "build 17"): LM placement should show no CPU matmul; VAE CPU
-   ops should drop; FLAC output; `[Ending]` line; then the speed test with *Two sessions*: read
-   `[Split]` lines, `ggml-hex:` errors, `[Placement]` per backend (HTP0/HTP1 counts), and timing
-   against one session. If HTP1 fails to open, check ggml-hex session lines (unsigned PD for a
-   second session). Then Q8_0 at 360 s.
+1. Y-23: the model repeats past the score's end even with room to finish; try an outro in the
+   lyrics and ABC. With the owner's go-ahead: 360 s on two sessions, watching thermal status. Find the cause of Y-26 (compare token ids, then
+   NAR latents, One against Two); fix Y-27.
 2. Replace the 256 MB split working-space guess with measured compute-buffer sizes.
 3. Then: BF16 backbone (7.17 GB) in the manifest with its hash; OpenCL GPU backend comparison;
    ADPF hint experiment.

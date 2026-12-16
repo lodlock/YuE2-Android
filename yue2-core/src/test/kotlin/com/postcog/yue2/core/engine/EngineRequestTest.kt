@@ -37,10 +37,23 @@ class EngineRequestTest {
         // A ~163 s song with a long score: well under the full 24,576 context
         val song = SongRequest("x".repeat(571), "x".repeat(2088), Cot.FULL, abc = "x".repeat(3715))
         val seq = EngineRequest.maxSeq(song, EngineOptions(165.0))
-        assertTrue(seq in 7168..9216, "$seq")
-        assertTrue(EngineRequest.kvMegabytes(seq) < 1100)
+        assertTrue(seq in 7168..10240, "$seq")
+        assertTrue(EngineRequest.kvMegabytes(seq) <= 1120)
         assertEquals(2688, EngineRequest.kvMegabytes(24576))
         assertEquals(0, EngineRequest.maxSeq(supplied, EngineOptions(600.0)) % 1024)
+    }
+
+    @Test fun cacheHoldsADenseAbcPrompt() {
+        // Measured on the phone: a prompt of these sizes is 3,731 tokens (its ABC alone 3,000). The
+        // engine needs prompt + frames + 1; 178 to 189 s used to get a context of 8,192 and fail.
+        val song = SongRequest("x".repeat(571), "x".repeat(2088), Cot.FULL, abc = "x".repeat(3715))
+        for (s in 1..600) {
+            val seq = EngineRequest.maxSeq(song, EngineOptions(s.toDouble()))
+            assertTrue(seq >= 3731 + s * EngineRequest.FRAME_RATE + 1, "$s s: $seq")
+        }
+        // Multi-byte lyrics count by bytes, not characters
+        val cjk = SongRequest("s", "\u6b4c".repeat(1000), Cot.OFF)
+        assertTrue(EngineRequest.promptTokens(cjk) >= 1500)
     }
 
     @Test fun flacJobsAskTheEngineForWav() {

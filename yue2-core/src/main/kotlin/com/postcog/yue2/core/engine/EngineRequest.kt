@@ -118,18 +118,27 @@ public object EngineRequest {
 
     /**
      * KV-cache length to allocate. The full context (24,576) costs about 2.7 GB on its own, so the
-     * cache is sized to the job: an upper estimate of the prompt (no tokenizer here: two
-     * characters per token is pessimistic for BPE), the score budget when the model plans one,
-     * and the semantic frames of the target duration, rounded up to 1,024.
+     * cache is sized to the job: an upper estimate of the prompt ([promptTokens]), the score budget
+     * when the model plans one, and the semantic frames of the target duration, rounded up to 1,024.
      */
     public fun maxSeq(request: SongRequest, options: EngineOptions): Int {
-        val textChars = request.style.length + request.lyrics.length + (request.abc?.length ?: 0) + 256
-        val prompt = textChars / 2 + 64
+        val prompt = promptTokens(request)
         val plan = if (request.cot != Cot.OFF && request.abc == null) 4096 else 0
         val semantic = ceil(options.durationSeconds * FRAME_RATE).toInt() + 64
         val total = prompt + plan + semantic
         val rounded = ((total + 1023) / 1024) * 1024
         return rounded.coerceIn(2048, YuE2Tokens.CONTEXT)
+    }
+
+    /**
+     * Upper estimate of the prompt's tokens (no tokenizer here). ABC is dense in single-character
+     * tokens: 0.5 to 0.81 tokens per character measured with the model's tokenizer, so it counts
+     * one token per UTF-8 byte, which a BPE token can never exceed. Style and lyrics measured 0.2
+     * to 0.3 and count one per two bytes. 192 covers the section markers.
+     */
+    public fun promptTokens(request: SongRequest): Int {
+        fun bytes(s: String) = s.encodeToByteArray().size
+        return (bytes(request.style) + bytes(request.lyrics) + 1) / 2 + (request.abc?.let(::bytes) ?: 0) + 192
     }
 
     /** KV memory estimate in MB for one cache set, scaled from yue2.cpp's 2,688 MB at the full context. */

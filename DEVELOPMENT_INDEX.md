@@ -34,7 +34,7 @@ clearance and integration acceptance are different things.
 | M3 engine on CPU | pass (61 tests) | pass (yue2.cpp CPU, NDK 30, thread patch) | pass (CI) | build 7 and 8 installed | 30 s generated and played (66 min, 4 threads); speed test 67 s at 8 threads |
 | M4 NPU | pass (63 tests); host CPU run checks fallback + placement | pass (ggml-hexagon + HTP v73–v81 skels, Hexagon SDK 6.7.0.1) | pass (CI run #11) | build 11 installed | speed test on HTP0: 11.2 s vs 67 s on CPU; LM 126/127, NAR 144/144, VAE 6/6 matmuls on the NPU |
 | M4 fixes (build 15/16) | pass (69 tests) | pass (local, patched ggml with NPU sine) | pass (CI run #15 `ef000a9`, #16 `e975c9d`) | build 16 installed | speed test 10.5 s; 167 s Q8_0 song in 535 s (Sustained, moderate heat); LM head matmul still on CPU; ending repeats then cuts (Y-23) |
-| M4 build 17+ (head window, VAE split, FLAC, ending fade, two NPU sessions) | pass (69 core tests); host split check bit-identical | pass (local) | CI runs #17–#19 pass (`8d7fc35`) | not yet | not yet run |
+| M4 build 17+ (head window, VAE split, FLAC, ending fade, two NPU sessions) | pass (81 tests); host split check bit-identical | pass (local) | CI runs #17–#21 pass (`a4c9e46`) | build 21 installed | speed test: one session 6.8–8.7 s, two sessions 6.7–8.4 s, no LM/NAR matmul on the CPU; FLAC 16/24 decode; 190 s Q8_0 song in 582 s on one session, thermal moderate, did not end by itself; full song on two sessions not yet run |
 | M5 | not started | | | | |
 
 Distribution clearance of the Hexagon DSP libraries in the APK: **pending** (see docs/ROADMAP.md).
