@@ -1,12 +1,29 @@
 YuE2-Android build-time patch for yue2.cpp (pinned at 1c5453a). MIT, like yue2.cpp.
-Raises the score of the music end token near the end of a supplied score (yue2_apply_end_push in
-yue2_hooks.h), so a song ends with its score instead of going back to an earlier chorus. Does
-nothing unless the engine sets yue2_end_start for the job.
+Ends a song with its score: raises the score of the music end token near the end of a supplied
+score (yue2_apply_end_push in yue2_hooks.h), and draws an instrumental outro again when the model
+starts singing in it (yue2_outro.h). Does nothing unless the engine sets yue2_end_start or
+yue2_outro_start for the job.
 Applied by yue2-runtime/src/main/cpp/CMakeLists.txt to a copy of src/ in the build folder.
 
 --- a/src/generate.h
 +++ b/src/generate.h
-@@ -160,6 +160,11 @@
+@@ -11,6 +11,7 @@
+ // the batch as a passive row past the rows anyone reads, so the graph shape
+ // holds for the whole loop.
+ #pragma once
++#include "yue2_outro.h"  // YuE2-Android patch
+ 
+ #include "qwen3-lm.h"
+ #include "sampling.h"
+@@ -142,6 +143,7 @@
+     std::vector<float>         mixed(guided ? (size_t) rows : 0);
+     std::vector<Yue2Candidate> candidates;
+     int                        step = 0;
++    bool                       short_memory = false;  // YuE2-Android patch
+     for (;; step++) {
+         if (cancelled && cancelled(cancel_data)) {
+             fprintf(stderr, "[AR] Cancelled at step %d\n", step);
+@@ -160,8 +162,13 @@
                      }
                      logits = mixed.data();
                  }
@@ -16,5 +33,59 @@ Applied by yue2-runtime/src/main/cpp/CMakeLists.txt to a copy of src/ in the bui
 +                    yue2_apply_end_push(row, rows, end - row0, step);
 +                }
                  yue2_distribution(logits, s, g.tokens, step, phase, candidates);
-                 int token = yue2_draw(candidates, seed + i, step);
+-                int token = yue2_draw(candidates, seed + i, step);
++                int token = yue2_draw(candidates, seed + i + (phase == YUE2_PHASE_SEMANTIC ? yue2_outro_seed : 0), step);
                  tokens[i] = token;
+                 if (token == end) {
+                     g.truncated = false;
+@@ -172,6 +179,25 @@
+                     if ((int) g.tokens.size() >= s.max_tokens) {
+                         owed[i] = 2;
+                     }
++                    // YuE2-Android patch: singing in an instrumental outro, go back and draw again
++                    const int keep = phase == YUE2_PHASE_SEMANTIC && B == 1 && !guided ?
++                                         yue2_outro_check(g.tokens, YUE2_CODEC_OFFSET) : -1;
++                    if (keep > 0) {
++                        g.tokens.resize(keep);
++                        owed[i]   = -1;
++                        tokens[i] = g.tokens.back();
++                        step      = keep - 1;  // forward the last kept token again for its logits
++                        if (yue2_outro_prompt.empty()) {
++                            qw3lm_kv_trim(kv, i, (int) prefixes[i].size() + keep - 1);
++                        } else {  // only the last sung section in memory: no earlier chorus to copy
++                            std::vector<int> shorter = yue2_outro_prompt;
++                            shorter.insert(shorter.end(), g.tokens.begin() + yue2_outro_from, g.tokens.end() - 1);
++                            qw3lm_kv_trim(kv, i, 0);
++                            qw3lm_forward(lm, kv, shorter.data(), (int) shorter.size(), i,
++                                          batched.data() + (size_t) i * rows, row0, rows);
++                            short_memory = true;
++                        }
++                    }
+                 }
+             } else {
+                 tokens[i] = end;
+@@ -195,6 +221,24 @@
+         }
+     }
+ 
++    if (short_memory) {  // YuE2-Android patch: the acoustic stage reads the whole song from the KV cache
++        Timer            restore_timer;
++        std::vector<int> whole = prefixes[0];
++        whole.insert(whole.end(), (*out)[0].tokens.begin(), (*out)[0].tokens.end());
++        whole.push_back(end);
++        qw3lm_kv_trim(kv, 0, 0);
++        for (size_t at = 0; at < whole.size(); at += 1024) {  // in parts: one graph would not fit the NPU
++            if (cancelled && cancelled(cancel_data)) {
++                fprintf(stderr, "[AR] Cancelled while restoring the song\n");
++                return false;
++            }
++            const int n = (int) (whole.size() - at < 1024 ? whole.size() - at : 1024);
++            qw3lm_forward(lm, kv, whole.data() + at, n, 0, batched.data(), row0, rows);
++        }
++        fprintf(stderr, "[Ending] outro drawn again: %zu tokens put back in memory, %.0f ms\n", whole.size(),
++                restore_timer.ms());
++    }
++
+     size_t total = 0;
+     for (int i = 0; i < B; i++) {
+         const Yue2Generation & g = (*out)[i];

@@ -32,6 +32,11 @@ internal object NativeEngine {
         /** First frame where the end token is pushed, and the score's end ([EndingPlan]); 0, 0 = off. */
         endStartFrame: Int,
         endStopFrame: Int,
+        /** Frame where the score stops singing for good; an outro that sings is redrawn. 0 = off. */
+        outroStartFrame: Int,
+        /** The request cut to its last sung section ([EndingPlan.outroRequest]), "" = none, and that section's first frame. */
+        outroRequestJson: String,
+        outroFromFrame: Int,
         listener: LineListener,
     ): String
 
