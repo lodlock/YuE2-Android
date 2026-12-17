@@ -316,14 +316,15 @@ class EngineSections(
         val done = g?.result?.takeIf { it.ok }
         resultRow.visibility = if (done?.audio != null) View.VISIBLE else View.GONE
         scoreRow.visibility = if (done?.score != null) View.VISIBLE else View.GONE
-        if (!running) renderLibrary()
+        // While a song runs the list is left alone, except that an unfinished song it was continued from leaves it
+        if (!running || libraryShown.orEmpty().any { ' ' in it }) renderLibrary()
     }
 
     // ---- My songs --------------------------------------------------------------------------
 
     private fun renderLibrary(force: Boolean = false) {
         val songs = jobs.library.list()
-        val unfinished = jobs.library.unfinished()
+        val unfinished = if (jobs.generationRunning) emptyList() else jobs.library.unfinished()
         val ids = unfinished.map { "${it.id} ${it.musicSeconds} ${it.soundSteps}" } + songs.map { it.id }
         if (!force && ids == libraryShown) return
         libraryShown = ids
