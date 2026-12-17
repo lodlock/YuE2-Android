@@ -71,12 +71,15 @@ class EngineSections(
     private lateinit var heatSpinner: Spinner
     private lateinit var estimateOut: TextView
     private lateinit var progress: ProgressBar
+    private lateinit var pauseButton: android.widget.Button
     private lateinit var genOut: TextView
     private lateinit var linesOut: TextView
     private lateinit var resultRow: View
     private lateinit var scoreRow: View
     private lateinit var libraryCol: LinearLayout
     private var libraryShown: List<String>? = null
+    private var touchedAt = 0L
+    private var dimmed = false
     private var libraryAll = false
     private val refresh: () -> Unit = { render() }
     private val tick = Runnable { render() }
@@ -149,7 +152,9 @@ class EngineSections(
         col.addView(a.note("⚠️ Making songs is heavy work for a phone, and it gets hot, above all with several songs in a row, songs over " +
             "three minutes, or while charging. Heat also ages the battery. Let the phone cool between songs, take it out of its case, " +
             "and unplug it if you can. With the first two choices the engine rests between steps when Android reports heat, and pauses " +
-            "at “severe” until it has cooled, so a song can take longer. The sound is the same."))
+            "at “severe” until it has cooled, so a song can take longer. The music does not change.\n" +
+            "Waiting pays off: on the test phone a 3:54 song took 8 minutes from cool, and over 10 when started right after another. " +
+            "While it rests the screen dims; touch it to light it up, or turn it off: the song goes on."))
         sessionsSpinner = Spinner(a).apply {
             adapter = ArrayAdapter(a, android.R.layout.simple_spinner_dropdown_item, NpuSessions.entries.map { it.label })
             setSelection(NpuSessions.fromWire(prefs.getString("npu_sessions", null)).ordinal)
@@ -186,9 +191,13 @@ class EngineSections(
             "back to an earlier chorus. Needs a duration longer than the score; “Use score length” sets one."))
         col.addView(a.row(
             a.button("Generate") { generate() },
+            a.button("Pause") { pauseOrContinue() }.also { pauseButton = it },
             a.button("Quick speed test") { speedTest() },
             a.button("Cancel") { jobs.cancelGeneration() },
         ))
+        col.addView(a.note("Pause stops the song after the step it is in (up to about 20 s) and frees the phone's memory and the NPU for other apps. " +
+            "You can close the app; “Continue” goes on later. What is written stays, though the rest can turn out a little differently than it " +
+            "would have without the pause."))
         col.addView(a.note("Quick speed test: the built-in sample, 5 s of audio, 8 steps, with the device and threads chosen above. " +
             "A few minutes; compare devices and thread counts with it before a long song."))
         progress = ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal).apply { max = 1000 }
@@ -269,16 +278,20 @@ class EngineSections(
 
         val g = jobs.generation
         val running = jobs.generationRunning
+        val waiting = if (running) emptyList() else jobs.library.unfinished()
+        pauseButton.text = if (waiting.isEmpty()) "Pause" else "Continue"
+        pauseButton.isEnabled = if (running) g?.pausable == true && !g.paused else waiting.isNotEmpty() && !jobs.transferRunning
         if (running) a.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else a.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         // Keeps the clock going while a hot phone pauses and no line arrives
         genOut.removeCallbacks(tick)
         if (running) genOut.postDelayed(tick, 1000)
+        dim(running && g?.heat != null && SystemClock.elapsedRealtime() - touchedAt > LIT_MS)
         progress.progress = ((g?.fraction ?: 0.0) * 1000).toInt()
         progress.isIndeterminate = running && g?.fraction == null
         genOut.text = when {
-            g == null -> "Nothing generated yet."
-            running -> "⏳ ${g.stage} · ${elapsed(g.startedAt)}" + (g.fraction?.let { " · ${(it * 100).toInt()}% of this stage" } ?: "") +
+            g == null -> "Nothing generated yet." + if (waiting.isEmpty()) "" else "\n⏸ A song is not finished: “Continue” goes on with it."
+            running -> (if (g.paused) "⏸ Pausing after this step… " else "⏳ ") + "${g.stage} · ${elapsed(g.startedAt)}" + (g.fraction?.let { " · ${(it * 100).toInt()}% of this stage" } ?: "") +
                 (g.heat?.let { "\n🌡️ Heat: $it." } ?: "")
             g.result?.ok == true && g.transcription ->
                 "✅ Score written in ${elapsed(g.startedAt)} from ${"%.1f".format(g.result.seconds)} s of audio: tap “Show score”. " +
@@ -289,12 +302,15 @@ class EngineSections(
                         (if (r.fadedSeconds > 0) "; the last ${"%.0f".format(r.fadedSeconds)} s fade out." else ".") +
                         " A longer duration lets it reach its own ending." else "\nThe model ended the song itself.") +
                     faultText(r.faults, r.faultsFixed) +
-                    (if (r.restedSeconds >= 1) "\n🌡️ The engine rested ${"%.0f".format(r.restedSeconds)} s because the phone was hot." else "") +
+                    (if (r.restedSeconds >= 1) "\n🌡️ The engine rested ${"%.0f".format(r.restedSeconds)} s because the phone was hot. " +
+                        "Let it cool before the next song, and that one will be faster." else "") +
                     (if (r.scoreGenerated) "\nThe model wrote its own score: tap “Show score” to see, copy or reuse it." else "") +
                     (if (r.timingSummary.isNotEmpty()) "\n\n" + r.timingSummary else "")
             }
             g.result?.stage == "nothing_to_fix" -> "✅ The checks found nothing to fix. No new song was made. “Fix / new ending” can still draw a new ending."
-            else -> "❌ Failed at ${g.result?.stage}: ${g.result?.error}"
+            g.paused -> "⏸ Paused. The phone's memory is free again. “Continue” goes on with the song, also after you close the app."
+            else -> (if (g.result?.stage == "cancelled") "⏹ Cancelled." else "❌ Failed at ${g.result?.stage}: ${g.result?.error}") +
+                (if (waiting.isEmpty()) "" else "\n⏸ What was made so far is kept: “Continue” goes on from there.")
         }
         linesOut.text = g?.lines?.joinToString("\n").orEmpty()
         val done = g?.result?.takeIf { it.ok }
@@ -307,13 +323,30 @@ class EngineSections(
 
     private fun renderLibrary(force: Boolean = false) {
         val songs = jobs.library.list()
-        val ids = songs.map { it.id }
+        val unfinished = jobs.library.unfinished()
+        val ids = unfinished.map { "${it.id} ${it.musicSeconds} ${it.soundSteps}" } + songs.map { it.id }
         if (!force && ids == libraryShown) return
         libraryShown = ids
         libraryCol.removeAllViews()
+        for (u in unfinished) {
+            libraryCol.addView(TextView(a).apply {
+                text = "⏸ Not finished · ${dateOf(u.id)} · ${u.job.request.style.trim().take(48)}\n" + when {
+                    u.soundSteps > 0 -> "music written, sound step ${u.soundSteps} of ${u.job.options.steps}"
+                    u.musicDone -> "music written"
+                    u.musicSeconds > 0 -> "%.0f s of music written".format(u.musicSeconds)
+                    jobs.library.hasCheckpoint(u.id) -> "part of its score written"
+                    else -> "stopped before any music was written"
+                }
+                setPadding(0, a.dp(10), 0, 0)
+            })
+            libraryCol.addView(a.row(
+                a.button("Continue") { offerResume(u.id) },
+                a.button("Delete") { confirmDeleteSong(u.id, dateOf(u.id)) },
+            ))
+        }
         if (songs.isEmpty()) libraryCol.addView(a.note("No songs yet."))
         for (s in if (libraryAll) songs else songs.take(LIBRARY_FIRST)) {
-            val date = "${s.id.substring(0, 4)}-${s.id.substring(4, 6)}-${s.id.substring(6, 8)} ${s.id.substring(9, 11)}:${s.id.substring(11, 13)}"
+            val date = dateOf(s.id)
             val sec = s.seconds.toInt()
             val details = listOfNotNull("%d:%02d".format(sec / 60, sec % 60), s.audio.extension,
                 s.info?.backbone?.removePrefix("YuE2-3B-")?.removeSuffix(".gguf"),
@@ -339,6 +372,40 @@ class EngineSections(
         }
         if (songs.size > LIBRARY_FIRST) libraryCol.addView(a.button(
             if (libraryAll) "Show fewer" else "Show all ${songs.size} songs") { libraryAll = !libraryAll; renderLibrary(force = true) })
+    }
+
+    private fun dateOf(id: String) = "${id.substring(0, 4)}-${id.substring(4, 6)}-${id.substring(6, 8)} ${id.substring(9, 11)}:${id.substring(11, 13)}"
+
+    /** The button beside Generate: pauses the running song, or goes on with the latest unfinished one. */
+    private fun pauseOrContinue() {
+        if (jobs.generationRunning) jobs.pauseGeneration() else jobs.library.unfinished().firstOrNull()?.let { offerResume(it.id) }
+        render()
+    }
+
+    private fun offerResume(id: String) {
+        if (!warnIfHot(heat()) { resume(id) }) resume(id)
+    }
+
+    private fun resume(id: String) {
+        askNotifications()
+        val err = jobs.resume(id, heat())
+        a.toast(if (err != null) "Not started: $err" else "Going on. Progress appears in section 4.")
+        if (err == null) a.player.stop()
+        render()
+    }
+
+    /** A dark screen while a hot phone rests. Only this window's brightness, so no permission is needed; a touch lights it for a while. */
+    private fun dim(on: Boolean) {
+        if (on == dimmed) return
+        dimmed = on
+        a.window.attributes = a.window.attributes.apply {
+            screenBrightness = if (on) 0.01f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        }
+    }
+
+    fun onTouch() {
+        touchedAt = SystemClock.elapsedRealtime()
+        dim(false)
     }
 
     /** Songs made before the app wrote their inputs into the file get them now. */
@@ -692,6 +759,8 @@ class EngineSections(
         val THREADS = listOf(0, 4, 6, 8)
         /** Songs this long or longer get the charging-heat warning on Burst. */
         const val LONG_SONG_S = 90.0
+        /** How long a touch keeps the screen lit while the engine rests. */
+        const val LIT_MS = 20_000L
         /** Songs listed before "Show all". */
         const val LIBRARY_FIRST = 8
     }

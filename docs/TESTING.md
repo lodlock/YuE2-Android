@@ -135,6 +135,23 @@ Done on the phone on 2026-12-16: 1, 2, 4, New ending once (3), and opening Lyric
    for how long. The log has `[Heat]` lines. Note whether it ever reaches "severe", and whether a pause there ends.
 2. The same with *Stay cooler*.
 3. Start a song while the phone is hot: it should ask first.
+4. While it rests the screen goes dark; a touch lights it for 20 s.
+
+## What to test (Pause button)
+
+Not yet run on a phone.
+1. Start a song and tap **Pause** while it writes music, and again while it shapes the sound. Within about 20 s it should say *Paused*; the log's last
+   memory samples should drop and other apps should be quick. Tap **Continue** (the same button) and let it finish.
+2. The same with **Pause** in the notification, with the app in the background.
+3. Pause in the first seconds, while the model loads: Continue should start the song from the beginning.
+4. Pause, close the app, open it again: section 4 should offer Continue.
+
+## What to test (unfinished songs)
+
+1. Start a song and tap **Cancel**, or close the app from the recent apps list, once while it writes music and once while it shapes the sound.
+2. "My songs" lists it as *Not finished* with how far it got. **Continue** goes on from there; the log has `[Checkpoint]` lines. When it is done, it
+   becomes a normal song. Listen for anything odd around the place where the music was stopped.
+3. The same for a song whose score the model writes, and for a FLAC song.
 
 ## What to test (long songs, song files, melody)
 

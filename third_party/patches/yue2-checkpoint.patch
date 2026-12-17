@@ -1,0 +1,91 @@
+YuE2-Android build-time patch for yue2.cpp (pinned at 1c5453a). MIT, like yue2.cpp.
+Saves what a job has finished and goes on from there when the job is started again with the same files
+(yue2_checkpoint.h, yue2_outro.h): the score's and the music's tokens every 100 tokens, the sound after every flow step. Each
+draw depends only on the seed and the step, so a continued song draws the same numbers. Off unless the engine
+sets yue2_checkpoint_base.
+Applied by yue2-runtime/src/main/cpp/CMakeLists.txt to a copy of src/ in the build folder.
+
+--- a/src/generate.h
++++ b/src/generate.h
+@@ -144,7 +144,22 @@ static bool yue2_generate(Qwen3LM *                             lm,
+     std::vector<Yue2Candidate> candidates;
+     int                        step = 0;
+     bool                       short_memory = false;  // YuE2-Android patch, and the next block
+-    if (phase == YUE2_PHASE_SEMANTIC && B == 1 && !guided && !yue2_redo_tokens.empty()) {
++    const bool     music  = phase == YUE2_PHASE_SEMANTIC;
++    const uint64_t key    = yue2_tokens_key(prefixes[0], seed);
++    const int      loaded = B == 1 ? yue2_tokens_load(music, key, (*out)[0].tokens, short_memory) : -1;
++    if (loaded > 0) {  // this stage was complete: the music goes back into memory below, the score is in the next prompt
++        (*out)[0].truncated = loaded == 2;
++        owed[0]             = 0;
++        short_memory        = true;
++    } else if (loaded == 0) {
++        std::vector<int> & kept = (*out)[0].tokens;
++        for (int n = 0; n < N; n++) {
++            yue2_redraw(lm, kv, n, prefixes[0], kept, false, batched.data() + (size_t) n * rows, row0, rows);
++            tokens[n] = kept.back();
++        }
++        qw3lm_forward_batch(lm, kv, tokens.data(), kv_sets.data(), N, batched.data(), row0, rows);
++        step = (int) kept.size();
++    } else if (phase == YUE2_PHASE_SEMANTIC && B == 1 && !guided && !yue2_redo_tokens.empty()) {
+         std::vector<int> & kept = (*out)[0].tokens;
+         if (!yue2_redo_scan(lm, kv, 0, kept, row0, rows, s.max_tokens, cancelled, cancel_data)) {
+             if (error) *error = yue2_redo_clean ? "nothing to fix" : "cancelled";
+@@ -155,8 +170,13 @@ static bool yue2_generate(Qwen3LM *                             lm,
+         short_memory = yue2_outro_short;
+         step         = (int) kept.size();
+     }
+-    for (;; step++) {
+-        if (cancelled && cancelled(cancel_data)) {
++    const int resumed = step;
++    for (; loaded <= 0; step++) {
++        const bool stop = cancelled && cancelled(cancel_data);
++        if (B == 1 && owed[0] < 0 && step > resumed && (stop || step % 100 == 0)) {
++            yue2_tokens_save(music, key, (*out)[0].tokens, 0, short_memory);
++        }
++        if (stop) {
+             fprintf(stderr, "[AR] Cancelled at step %d\n", step);
+             return false;
+         }
+@@ -224,7 +244,10 @@ static bool yue2_generate(Qwen3LM *                             lm,
+         }
+     }
+ 
+-    if (short_memory) {  // YuE2-Android patch: the acoustic stage reads the whole song from the KV cache
++    if (B == 1 && loaded <= 0) {
++        yue2_tokens_save(music, key, (*out)[0].tokens, (*out)[0].truncated ? 2 : 1, short_memory);
++    }
++    if (short_memory && music) {  // YuE2-Android patch: the acoustic stage reads the whole song from the KV cache
+         Timer            restore_timer;
+         std::vector<int> whole = prefixes[0];
+         whole.insert(whole.end(), (*out)[0].tokens.begin(), (*out)[0].tokens.end());
+--- a/src/nar.h
++++ b/src/nar.h
+@@ -23,6 +23,7 @@
+ 
+ #include "debug.h"
+ #include "qwen3-lm.h"
++#include "yue2_checkpoint.h"  // YuE2-Android patch
+ #include "timer.h"
+ 
+ #include <cmath>
+@@ -559,7 +560,10 @@ static bool nar_solve(Yue2NAR *            n,
+ 
+     debug_dump_2d(dbg, "noise", state, T_lat, n->latent_dim);
+     Timer solve_timer;
+-    for (int step = 0; step < steps; step++) {
++    // YuE2-Android patch: go on from a checkpoint of the same noise, prefix length and steps
++    const int            shape[4] = { T_lat, M, ar_len, steps };
++    const uint64_t       key      = yue2_hash(shape, sizeof(shape), yue2_hash(state, count * sizeof(float)));
++    for (int step = yue2_sound_load(key, steps, state, count); step < steps; step++) {
+         Timer step_timer;
+         if (cancelled && cancelled(cancel_data)) {
+             fprintf(stderr, "[NAR] Cancelled at step %d\n", step);
+@@ -589,6 +593,7 @@ static bool nar_solve(Yue2NAR *            n,
+         snprintf(name, sizeof(name), "nar_step%d_xt", step);
+         debug_dump_2d(dbg, name, state, T_lat, n->latent_dim);
+         fprintf(stderr, "[NAR] Step %d/%d, %.0f ms\n", step + 1, steps, step_timer.ms());
++        yue2_checkpoint_write("sound", key, { step + 1 }, state, count * sizeof(float));
+     }
+     debug_dump_2d(dbg, "nar_x0", state, T_lat, n->latent_dim);
+ 

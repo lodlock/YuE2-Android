@@ -47,6 +47,7 @@
 #pragma once
 #include "prompt.h"
 #include "qwen3-lm.h"
+#include "yue2_checkpoint.h"
 #include "yue2_hooks.h"
 #include "yue2_sung_table.h"
 
@@ -55,6 +56,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <type_traits>
 #include <vector>
 
 static const int   YUE2_OUTRO_WINDOW      = 50;    // frames averaged, 2 s
@@ -440,4 +442,60 @@ inline bool yue2_redo_scan(Qwen3LM * lm, Qw3lmKvCache * kv, int set, std::vector
     }
     tokens.resize(keep);
     return true;
+}
+
+// ---- Checkpoints (yue2_checkpoint.h) ----
+
+// Everything the checks change while a song is drawn. The prompts and the plan are read again from the job.
+template <typename F> inline void yue2_each_counter(F f) {
+    f(yue2_outro_start), f(yue2_outro_tries), f(yue2_outro_seed), f(yue2_outro_rested), f(yue2_outro_short), f(yue2_outro_from);
+    f(yue2_outro_cut), f(yue2_outro_quiet), f(yue2_outro_end), f(yue2_outro_aligned);
+    f(yue2_rest_limit), f(yue2_rest_from), f(yue2_rest_tries);
+    f(yue2_section_next), f(yue2_section_tries), f(yue2_section_wrong);
+    f(yue2_end_start), f(yue2_end_stop), f(yue2_end_forced);
+}
+
+static const char * const YUE2_FAULT_KINDS[] = { "outro", "rest", "section", "interlude", "unsung" };
+
+inline uint64_t yue2_tokens_key(const std::vector<int> & prefix, int64_t seed) {
+    return yue2_hash(&seed, sizeof(seed), yue2_hash(prefix.data(), prefix.size() * sizeof(int)));
+}
+
+// `done`: 0 still drawing, 1 ended by its end token, 2 cut by the budget.
+inline void yue2_tokens_save(bool music, uint64_t key, const std::vector<int> & tokens, int done, bool short_memory) {
+    if (yue2_checkpoint_base.empty()) return;
+    std::vector<int64_t> head = { done, short_memory };
+    if (music) {
+        yue2_each_counter([&](auto & v) { head.push_back((int64_t) v); });
+        for (const Yue2Fault & fault : yue2_faults) {
+            for (int k = 0; k < 5; k++) {
+                if (strcmp(YUE2_FAULT_KINDS[k], fault.kind) == 0) head.push_back(k), head.push_back(fault.at);
+            }
+        }
+    }
+    yue2_checkpoint_write(music ? "music" : "score", key, head, tokens.data(), tokens.size() * sizeof(int));
+}
+
+// Returns `done`, or -1 without a usable checkpoint.
+inline int yue2_tokens_load(bool music, uint64_t key, std::vector<int> & tokens, bool & short_memory) {
+    std::vector<int64_t> head;
+    std::vector<char>    data;
+    if (!yue2_checkpoint_read(music ? "music" : "score", key, head, data)) return -1;
+    size_t counters = 0, at = 2;
+    yue2_each_counter([&](auto &) { counters++; });
+    if (data.size() < sizeof(int) || head.size() < (music ? 2 + counters : 2)) return -1;
+    tokens.resize(data.size() / sizeof(int));
+    memcpy(tokens.data(), data.data(), tokens.size() * sizeof(int));
+    short_memory = head[1] != 0;
+    if (music) {
+        yue2_each_counter([&](auto & v) { v = static_cast<std::remove_reference_t<decltype(v)>>(head[at++]); });
+        yue2_faults.clear();
+        for (; at + 1 < head.size(); at += 2) {
+            if (head[at] >= 0 && head[at] < 5) yue2_faults.push_back({ YUE2_FAULT_KINDS[head[at]], (int) head[at + 1] });
+        }
+        fprintf(stderr, "[Checkpoint] the music goes on after %.1f s%s\n", tokens.size() / 25.0, head[0] ? " (complete)" : "");
+    } else {
+        fprintf(stderr, "[Checkpoint] the score goes on after %zu tokens%s\n", tokens.size(), head[0] ? " (complete)" : "");
+    }
+    return (int) head[0];
 }

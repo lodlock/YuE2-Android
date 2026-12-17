@@ -268,6 +268,7 @@ public class Yue2EngineClient(private val context: Context, private val diag: Di
         listener?.onLine(line)
         when {
             line.startsWith("[Placement]") -> diag.info("engine.placement", line)
+            line.startsWith("[Checkpoint]") -> diag.info("engine.checkpoint", line)
             line.startsWith("[Ending]") -> diag.info("engine.ending", line)
             line.startsWith("[FLAC] FAILED") -> diag.warn("engine.flac", line)
             line.startsWith("[FLAC]") -> diag.info("engine.flac", line)

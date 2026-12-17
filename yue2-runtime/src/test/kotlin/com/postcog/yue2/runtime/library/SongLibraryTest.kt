@@ -1,7 +1,15 @@
 package com.postcog.yue2.runtime.library
 
+import com.postcog.yue2.core.engine.ComputeDevice
+import com.postcog.yue2.core.engine.EngineOptions
+import com.postcog.yue2.core.engine.FaultMode
+import com.postcog.yue2.core.engine.HeatMode
+import com.postcog.yue2.core.engine.NpuPowerMode
+import com.postcog.yue2.core.engine.NpuSessions
 import com.postcog.yue2.core.engine.SongFault
+import com.postcog.yue2.core.engine.SongFix
 import com.postcog.yue2.core.protocol.Cot
+import com.postcog.yue2.core.protocol.SongRequest
 import com.postcog.yue2.core.song.AudioTags
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -10,6 +18,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.nio.file.Files
 
 class SongLibraryTest {
@@ -80,8 +90,46 @@ class SongLibraryTest {
         assertEquals(listOf("20261215-020000"), lib.list().map { it.id })
         assertTrue(runCatching { lib.delete("../x") }.isFailure)
         root.resolve("20261215-040000").mkdirs()
-        lib.discardIfEmpty("20261215-040000"); lib.discardIfEmpty("20261215-020000")
+        lib.closeJob("20261215-040000"); lib.closeJob("20261215-020000")
         assertFalse(root.resolve("20261215-040000").exists())
         assertTrue(root.resolve("20261215-020000").exists())
+    }
+
+    private fun checkpoint(id: String, name: String, first: Long, dataBytes: Int) {
+        val b = ByteBuffer.allocate(36 + dataBytes).order(ByteOrder.LITTLE_ENDIAN)
+        b.putInt(0x314b4359).putLong(7).putLong(1).putLong(dataBytes.toLong()).putLong(first)
+        root.resolve(id).resolve("song.$name.ckpt").writeBytes(b.array())
+    }
+
+    @Test fun anInterruptedJobIsKeptUntilItIsClosed() {
+        val id = "20261215-010000"
+        val job = SongLibrary.Job(
+            SongRequest("s", "[Verse]\nl \"q\"", Cot.MELODY, 42, "X:1", 1.5),
+            EngineOptions(90.0, 16, "flac16", 4, ComputeDevice.NPU, NpuPowerMode.SUSTAINED, NpuSessions.TWO, false, FaultMode.AUTO, HeatMode.COOL),
+            "yue2-3b-q8_0", SongFix("5,6", true, 9), "20261214-010000")
+        lib.openJob(id, job)
+        assertEquals(SongLibrary.UnfinishedSong(id, job, 0.0, false, 0), lib.unfinished().single()) // nothing made yet
+        assertFalse(lib.hasCheckpoint(id))
+        checkpoint(id, "music", 0, 4 * 250)
+        assertTrue(lib.hasCheckpoint(id))
+        assertEquals(SongLibrary.UnfinishedSong(id, job, 10.0, false, 0), lib.unfinished().single())
+        checkpoint(id, "music", 1, 4 * 500)
+        checkpoint(id, "sound", 12, 64)
+        assertEquals(SongLibrary.UnfinishedSong(id, job, 20.0, true, 12), lib.unfinished().single())
+        song(id) // the process ended while the audio was written
+        assertTrue(lib.list().isEmpty())
+        lib.closeJob(id)
+        assertTrue(lib.unfinished().isEmpty())
+        assertEquals(listOf("song.mp3"), root.resolve(id).list()!!.toList())
+        assertEquals(id, lib.list().single().id)
+    }
+
+    @Test fun aJobWithoutInputsOfItsOwnRoundTrips() {
+        val job = SongLibrary.Job(SongRequest("s", "l"), EngineOptions(30.0), "b", null, null)
+        lib.openJob("20261215-010000", job)
+        checkpoint("20261215-010000", "score", 0, 4)
+        assertEquals(job, lib.unfinished().single().job)
+        lib.closeJob("20261215-010000")
+        assertFalse(root.resolve("20261215-010000").exists())
     }
 }

@@ -24,7 +24,8 @@ class KeepAliveService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val jobs = (application as LabApp).jobs
-        val n = notification(this, jobs.statusLine())
+        if (intent?.action == PAUSE) jobs.pauseGeneration()
+        val n = notification(this, jobs)
         val type = if (jobs.generationRunning && Build.VERSION.SDK_INT >= 35) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING
         } else {
@@ -47,6 +48,7 @@ class KeepAliveService : Service() {
     companion object {
         private const val ID = 1
         private const val CHANNEL = "jobs"
+        private const val PAUSE = "pause"
 
         fun start(context: Context, jobs: Jobs) {
             try {
@@ -61,14 +63,14 @@ class KeepAliveService : Service() {
 
         fun update(context: Context, jobs: Jobs) {
             if (!jobs.busy) return
-            context.getSystemService(NotificationManager::class.java).notify(ID, notification(context, jobs.statusLine()))
+            context.getSystemService(NotificationManager::class.java).notify(ID, notification(context, jobs))
         }
 
         fun stopIfIdle(context: Context, jobs: Jobs) {
             if (!jobs.busy) context.stopService(Intent(context, KeepAliveService::class.java))
         }
 
-        private fun notification(context: Context, text: String): Notification {
+        private fun notification(context: Context, jobs: Jobs): Notification {
             val nm = context.getSystemService(NotificationManager::class.java)
             nm.createNotificationChannel(NotificationChannel(CHANNEL, "Running jobs", NotificationManager.IMPORTANCE_LOW))
             val open = PendingIntent.getActivity(
@@ -78,10 +80,15 @@ class KeepAliveService : Service() {
             return Notification.Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.ic_launcher)
                 .setContentTitle("YuE2 Lab")
-                .setContentText(text)
+                .setContentText(jobs.statusLine())
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setContentIntent(open)
+                .apply {
+                    val g = jobs.generation
+                    if (jobs.generationRunning && g?.pausable == true && !g.paused) addAction(Notification.Action.Builder(null, "Pause",
+                        PendingIntent.getService(context, 1, Intent(context, KeepAliveService::class.java).setAction(PAUSE), PendingIntent.FLAG_IMMUTABLE)).build())
+                }
                 .build()
         }
     }
