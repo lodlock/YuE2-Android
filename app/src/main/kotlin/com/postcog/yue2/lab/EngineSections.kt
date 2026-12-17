@@ -309,10 +309,10 @@ class EngineSections(
                     if (score != null) showScore(score) else offerTranscription(s.audio)
                 },
                 a.button("Lyrics") { showLyrics(s.id) },
+                *(if (s.score != null && s.info?.speedTest != true) arrayOf(a.button("Fix / new ending") { offerFix(s) }) else emptyArray()),
                 a.button("Save to Music") { saveToMusic(s) },
                 a.button("Share") { share(s.audio) },
                 a.button("Delete") { confirmDeleteSong(s.id, date) },
-                *(if (s.score != null && s.info?.speedTest != true) arrayOf(a.button("Fix / new ending") { offerFix(s) }) else emptyArray()),
             ))
         }
         if (songs.size > LIBRARY_FIRST) libraryCol.addView(a.button(

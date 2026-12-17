@@ -38,6 +38,7 @@ static void yue2_load_redraw_plan(const std::string & json, int outro_from, Yue2
     yyjson_arr_foreach(yyjson_obj_get(root, "sections"), i, n, item) {
         Yue2SectionCheck s;
         s.prompt = prompt(yyjson_obj_get(item, "request"));
+        s.unsung = prompt(yyjson_obj_get(item, "unsung"));
         s.from   = yyjson_get_int(yyjson_obj_get(item, "from"));
         s.to     = yyjson_get_int(yyjson_obj_get(item, "to"));
         s.back   = yyjson_get_int(yyjson_obj_get(item, "back"));

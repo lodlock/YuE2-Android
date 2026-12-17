@@ -153,16 +153,15 @@ heard the 165.2 s song: instrumental outro, then the chorus came back at 2:42 an
   - **Owner's listening (2026-12-16):** seeds 26, 49 and 61: interlude in the right place, last two verses right. Seed 28: the late
     sounds are brass. Third phone song: the join of the redraw is smooth. Second song: seed 7 (9 s late) is the same all
     the way through, but seeds 2 and 13 suddenly change their music near the end (seed 2 at about 2:44; neither was redrawn there).
-  - **Open, new:** in 7 of those 14 takes the model plays the 4-bar bridge without singing it (and in seed 10 also the verse after
-    the interlude). No check sees it: its music still fits the bridge's prompt best. The sung score does separate
+  - **Covered since the sixth round:** in 7 of those 14 takes the model plays the 4-bar bridge without singing it (and in seed 10 also the verse after
+    the interlude). The checks of that time missed it: its music still fits the bridge's prompt best. The sung score does separate
     them (-0.08 or lower against -0.06 or higher, other sections about 0.04), but a limit from one song is not safe:
     in the owner's song a good take has a section 0.2 below its neighbours (seed 49, section 6).
   - **On the phone** (NPU, Q8_0, 32 steps, the owner's song; seeds 831001 to 831003): the NPU runs the section checks, about 1 s
     each, all 113 LM matmuls on HTP0. 492, 488 and 488 s in total; all lyrics and a clean outro by the recogniser in
     all three. The third sang in its outro: one redraw was enough, and putting 7,736 tokens back took 3.5 s.
     Thermal moderate at worst (39.7 °C, third song in a row, charging). A section or interlude redraw has not happened on the phone yet.
-- **Fifth round: fixes as a choice, and lyrics (owner's ideas; 98 tests pass, built locally, GPU only: the screens and the NPU
-  path have not been run on a phone).**
+- **Fifth round: fixes as a choice, and lyrics (owner's ideas; 98 tests pass; run on the phone, see the sixth round).**
   - Setting "If it sings in the outro, or skips or repeats a section" (`FaultMode`): **ask** (the default) finishes the song as it is
     and reports the faults; **auto** draws again while making it, as before. The faults are in the result, in `info.json`, and under the song in
     My songs.
@@ -184,6 +183,18 @@ heard the 165.2 s song: instrumental outro, then the chorus came back at 2:42 an
     whisper.cpp, MIT, as an optional download like the transcriber).
   - Second song's sudden change at 2:44: no fault of the redraw. All takes drop the drums about two bars before the
     score's end, also with busier bars written there: the model winds down by itself.
+- **Sixth round: sung sections played without their vocal (check 6, fault `unsung`).** The second song's bridge was
+  played but not sung in 7 of 14 takes. The section's music is now also compared with a prompt that has no words and rests for
+  its notes (`SectionCheck.unsung`). Own minus unsung: 0.09 or less in the unsung sections, 0.12 or more in that song's sung
+  ones, 0.29 or more in the owner's song; limit 0.1 (`YUE2_UNSUNG`). The margin is thin for a soft singer, calibrated on two songs.
+  GPU: no alarm in 33 takes of the owner's song. Fixing the second song: 8 of 14 takes had a fault, 7 of them then sing the
+  whole bridge (one also gets its skipped verse 3 back); seed 12 used all 6 tries and sings other words there. One more pass per section.
+  - **Rounds five and six on the phone** (local builds 29 and 30, NPU, Q8_0, 32 steps, the owner's 160 s song; nothing failed):
+    New ending on seed 831002 (build 29): 249 s. Fix on it: "nothing to fix" after 29 s, no song made. Seed 831003 in ask mode (build 30):
+    502 s, all 17 sections pass, outro singing at 148.8 s reported and left alone (a transcript has the chorus again). Fix on that song: 289 s,
+    31 s of it for the checks, one redraw; the transcript has no chorus after the last verse. Originals and new versions are all in My songs.
+    Battery 38.8 °C and thermal moderate after the two jobs back to back. Lyrics was opened; its Copy, Share and Use were not tried.
+    Not seen on the phone yet: an `unsung`, `section` or `interlude` fault and its fix, a song with a model-written score, auto mode in this build.
 - **Other YuE2 apps (read for ideas, no code taken):** YuE2 Studio has nothing for a singing outro beyond its tags. YuE2-ComfyUI
   (Apache-2.0) measured that one empty bar at the end of a score cuts singing past it from 5 of 18 to 7 of 64 songs,
   and redraws single sections with the model choosing the join: useful for section regeneration. The "min tokens"
@@ -237,8 +248,8 @@ only then ends properly. The owner listened to the 190 s song: it sounds good, b
 - Open: nobody has heard it yet, and only one song was tested.
 
 **Next actions, in order**
-1. On the phone: install the local build, then try Lyrics, a song in ask mode, Fix, and New ending (`docs/TESTING.md`). Then: a check for a sung section
-   that is only played (above), tried on at least both songs.
+1. The owner listens to the sixth round (phone original, fixed and new ending; second song seeds 0, 10, 12). On the phone: Fix on
+   a song with a model-written score, and a score from a recording (`docs/TESTING.md`).
 2. Keep what a cancelled song had already produced, if it can be rendered.
 3. Y-26 (one and two sessions give different audio), Y-27 (pre-flight under-counts Q5_K_M), Y-22
    (VAE ops on the CPU for long songs). Replace the 256 MB split working-space guess.
