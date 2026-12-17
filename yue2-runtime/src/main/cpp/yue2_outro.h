@@ -1,6 +1,6 @@
 // Keeps a song's singing where its score puts it (ours, MIT; the table in yue2_sung_table.h has its own
 // note). Used by patch yue2-end-push inside yue2_generate. The table scores every music token as sung
-// or instrumental; averages over a second or two tell the two apart well. Five checks:
+// or instrumental; averages over a second or two tell the two apart well. Six checks:
 //
 // 1. An instrumental outro that sings. The model often copies an earlier chorus into an outro whose score
 //    has no sung notes. The score says where the last sung note ends (yue2_outro_start, a music
@@ -29,6 +29,9 @@
 // 5. An interlude that moved: the model sings through it and rests in the section after it. The average sung score of
 //    the interlude was 0.44 above that section's in such a song, and at least 0.13 below it in good ones.
 //    Compare the two: a fixed limit fails, because a soft singer with long gaps scores below zero.
+// 6. A sung section played without its vocal. Such music fits a prompt with the section's notes as rests and no words
+//    almost as well as its own: 0.09 or less apart in nine unsung sections, 0.12 or more in the sung ones of that song
+//    and 0.29 or more in another (276 sections). The section itself is drawn again first.
 //
 // Songs run up to 4 s early or late against their score, so the outro check first finds where the last verse really starts
 // (yue2_outro_align) and expects its end as much later as in the score (7.6 to 8.1 s for 7.4 in 6 songs). A late song gets its outro
@@ -67,10 +70,11 @@ static const int   YUE2_REST_TRIES        = 6;
 static const float YUE2_REST_SUNG         = 0.1f;  // singing for sure: the rest is over
 static const float YUE2_SECTION_OFF       = -0.3f;  // check 4, log-likelihood per token against the best other section
 static const float YUE2_REST_MOVED        = 0.2f;   // check 5
+static const float YUE2_UNSUNG            = 0.1f;   // check 6
 static const int   YUE2_SECTION_TRIES     = 6;
 
 struct Yue2SectionCheck {
-    std::vector<int> prompt;
+    std::vector<int> prompt, unsung;  // unsung: the same section with no words and nothing to sing
     int              from = 0, to = 0, back = 0, words = 0;
 };
 
@@ -298,7 +302,7 @@ inline void yue2_outro_align(Qwen3LM * lm, Qw3lmKvCache * kv, int set, const std
             start / 25.0, last.from / 25.0, yue2_outro_end / 25.0, late / 25.0);
 }
 
-// Checks 4 and 5, called after each music token. Returns how many tokens to keep, or -1 to go on.
+// Checks 4, 5 and 6, called after each music token. Returns how many tokens to keep, or -1 to go on.
 inline int yue2_section_check(Qwen3LM * lm, Qw3lmKvCache * kv, int set, const std::vector<int> & tokens, int row0, int rows) {
     if (yue2_outro_start > 0 && !yue2_outro_aligned && !yue2_sections.empty() &&
         (int) tokens.size() >= std::max(yue2_outro_start, std::min(yue2_sections.back().to + 1, yue2_outro_start + 50))) {
@@ -319,17 +323,19 @@ inline int yue2_section_check(Qwen3LM * lm, Qw3lmKvCache * kv, int set, const st
         if (std::isnan(own)) own = yue2_section_fit(lm, kv, set, s.prompt, tokens, s.from, s.to, row0, rows);
         before = std::max(before, yue2_section_fit(lm, kv, set, yue2_sections[j].prompt, tokens, s.from, s.to, row0, rows));
     }
-    if (!silent && (std::isnan(own) || before == -1e9f)) {
-        if (k > 0) fprintf(stderr, "[Ending] section %zu of %zu not checked\n", k + 1, yue2_sections.size());
-        return -1;
-    }
+    bool mute = false;
     if (!silent) {
+        if (std::isnan(own)) own = yue2_section_fit(lm, kv, set, s.prompt, tokens, s.from, s.to, row0, rows);
+        const float none = s.unsung.empty() ? NAN : yue2_section_fit(lm, kv, set, s.unsung, tokens, s.from, s.to, row0, rows);
         float after = NAN;
         if (k + 1 < yue2_sections.size() && yue2_sections[k + 1].words != s.words) {
             after = yue2_section_fit(lm, kv, set, yue2_sections[k + 1].prompt, tokens, s.from, s.to, row0, rows);
         }
-        fprintf(stderr, "[Ending] section %zu of %zu: own words %.2f, earlier words %.2f, next words %.2f\n", k + 1, yue2_sections.size(), own, before, after);
-        if (own - before >= YUE2_SECTION_OFF && !(own - after < YUE2_SECTION_OFF)) return -1;
+        fprintf(stderr, "[Ending] section %zu of %zu: own words %.2f, earlier words %.2f, next words %.2f, no words %.2f\n", k + 1,
+                yue2_sections.size(), own, before == -1e9f ? NAN : before, after, none);
+        const bool other = own - before < YUE2_SECTION_OFF || own - after < YUE2_SECTION_OFF;
+        mute             = !other && own - none < YUE2_UNSUNG;  // false without a prompt to compare with
+        if (!other && !mute) return -1;
     }
     if (k > yue2_section_wrong) {  // another fault later in the song: it gets its own tries
         yue2_section_wrong = k;
@@ -340,14 +346,15 @@ inline int yue2_section_check(Qwen3LM * lm, Qw3lmKvCache * kv, int set, const st
         yue2_section_next = yue2_sections.size();  // yue2_outro_align still needs them
         return -1;
     }
-    const size_t back = k - std::min(k, (size_t) (yue2_section_tries <= 2 ? 1 : yue2_section_tries <= 4 ? 2 : 3) - (silent ? 1 : 0));
+    const size_t back = k - std::min(k, (size_t) (yue2_section_tries <= 2 ? 1 : yue2_section_tries <= 4 ? 2 : 3) - (silent || mute ? 1 : 0));
     const int    keep = yue2_sections[back].back;
     yue2_section_next = 0;
     while (yue2_sections[yue2_section_next].to <= keep) yue2_section_next++;
     yue2_rest_from = -1;
     yue2_outro_seed += 1000003;
     yue2_outro_short = false;
-    yue2_fault(silent ? "interlude" : "section", silent ? "the song sings through an interlude" : "the song sings another section",
+    yue2_fault(silent ? "interlude" : mute ? "unsung" : "section",
+               silent ? "the song sings through an interlude" : mute ? "a sung section has no singing" : "the song sings another section",
                (int) tokens.size(), keep, yue2_section_tries, YUE2_SECTION_TRIES);
     return keep;
 }

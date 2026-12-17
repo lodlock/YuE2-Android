@@ -100,6 +100,14 @@ class EndingPlanTest {
         assertEquals(1, p.sections[0].backFrame)
         assertEquals(listOf("[Verse]", "[Chorus]"), p.sections.map { it.request.lyrics.lines().first() })
         p.sections.forEach { assertEquals(4, NativeAbc.parse(it.request.abc!!).measureCount) }
+        p.sections.forEach {
+            val sung = NativeAbc.parse(it.request.abc!!)
+            val unsung = NativeAbc.parse(it.unsung!!.abc!!)
+            assertTrue(sung.voice("Vocal").notes.isNotEmpty() && unsung.voice("Vocal").notes.isEmpty())
+            assertEquals(sung.voice("Ins").notes, unsung.voice("Ins").notes)
+            assertEquals(sung.voices.values.map { v -> v.chords }, unsung.voices.values.map { v -> v.chords })
+            assertEquals(it.request.lyrics.lines().first(), it.unsung!!.lyrics)
+        }
         // A verse after the outro, now an interlude: drawn again from before the interlude; the same words share a number
         val verse = Samples.ABC.substring(Samples.ABC.indexOf("% verse"), Samples.ABC.indexOf("% chorus"))
         val longer = withOutro(4).let { it.copy(abc = it.abc + verse, lyrics = it.lyrics + "\n\n" + it.lyrics.substringBefore("[Chorus]")) }

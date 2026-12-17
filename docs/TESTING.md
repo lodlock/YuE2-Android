@@ -118,6 +118,8 @@ earlier section ... drawing again` means a verse was skipped; `the song sings th
 
 ## What to test (fixes and lyrics)
 
+Done on the phone on 2026-12-16: 1, 2, 4, New ending once (3), and opening Lyrics (6). Open: 5, and the buttons in 6.
+
 1. Section 4: **If it sings in the outro, or skips or repeats a section** set to *Tell me, and let me choose*. Make a song with your own ABC.
    It should finish without drawing again; the log says `left as it is` for each fault, and the song lists them in section 5.
 2. Section 5: **Fix / new ending**, then **Fix**. The log has `fixing a finished song`, the section checks, then `drawing again from`.

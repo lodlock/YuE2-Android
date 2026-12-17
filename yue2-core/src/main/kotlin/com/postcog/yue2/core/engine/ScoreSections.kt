@@ -23,6 +23,21 @@ internal class ScoreSection(
     companion object {
         private val LYRIC_HEADER = Regex("(?m)^(?=[ \\t]*\\[[^\\]\\n]+\\][ \\t]*\\r?$)")
 
+        val TOKEN = Regex("\"[^\"]*\"|[_^=]*[A-Ga-g][,']*|-")
+
+        /** Rests for the notes, with the same lengths and chords. */
+        fun rest(music: String): String =
+            TOKEN.replace(music) { if (it.value[0] == '"') it.value else if (it.value == "-") "" else "z" }
+
+        /** [abc] with nothing to sing; null when that is no valid score. */
+        fun unsung(abc: String): String? {
+            var vocal = false
+            return TextLines.lines(abc).mapIndexed { i, line ->
+                if (line.startsWith("V: ")) vocal = line == "V: Vocal"
+                if (i > 8 && vocal && line.endsWith("|")) rest(line) else line
+            }.joinToString("\n").takeIf { valid(it) }
+        }
+
         fun valid(abc: String): Boolean = try { NativeAbc.parse(abc); true } catch (_: AbcException) { false }
 
         fun word(s: String): String = s.filter { it.isLetter() }.lowercase()
@@ -78,6 +93,8 @@ public data class SectionCheck(
     val backFrame: Int,
     /** Sections with the same words (a repeated chorus) share a number: they cannot be told apart. */
     val words: Int,
+    /** [request] with no words and nothing to sing: music that fits it better was played without its vocal. */
+    val unsung: SongRequest? = null,
 ) {
     internal companion object {
         private const val LEAD_SECONDS = 0.5
@@ -96,7 +113,8 @@ public data class SectionCheck(
                 val abc = s.abc(score) ?: return emptyList()
                 val lead = sections.subList(0, sections.indexOf(s)).takeLastWhile { !it.sung }.firstOrNull() ?: s
                 SectionCheck(request.copy(lyrics = blocks[k].trim(), abc = abc), frames(s.start), frames(s.end),
-                    frames(lead.start - LEAD_SECONDS).coerceAtLeast(1), texts.indexOf(texts[k]))
+                    frames(lead.start - LEAD_SECONDS).coerceAtLeast(1), texts.indexOf(texts[k]),
+                    ScoreSection.unsung(abc)?.let { request.copy(lyrics = blocks[k].trim().lines().first(), abc = it) })
             }
         }
     }

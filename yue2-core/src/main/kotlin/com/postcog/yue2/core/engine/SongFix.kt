@@ -28,6 +28,7 @@ public data class SongFault(val kind: String, val seconds: Double) {
         "outro" -> "Sings in the instrumental outro"
         "rest" -> "An instrumental part runs on too long"
         "section" -> "Skips or repeats a section"
+        "unsung" -> "Plays a sung section without its vocal"
         "interlude" -> "Sings through an interlude"
         else -> "Leaves its score"
     } + " (noticed at %d:%02d)".format(seconds.toInt() / 60, seconds.toInt() % 60)

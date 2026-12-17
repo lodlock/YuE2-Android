@@ -13,7 +13,6 @@ import kotlin.math.ceil
 internal class OutroRequest(val request: SongRequest, val rested: SongRequest?, val startSeconds: Double) {
     companion object {
         private const val REST_SECONDS = 3.5
-        private val TOKEN = Regex("\"[^\"]*\"|[_^=]*[A-Ga-g][,']*|-")
 
         /**
          * Null when the score has no `% section` comments before its last sung note, the piece cannot
@@ -44,7 +43,7 @@ internal class OutroRequest(val request: SongRequest, val rested: SongRequest?, 
                 if (lines[i].startsWith("V: ")) voice = lines[i]
                 i > 8 && voice == "V: Vocal" && lines[i].endsWith("|")
             }
-            fun sings(bar: String) = TOKEN.findAll(bar).any { it.value[0] != '"' && it.value != "-" }
+            fun sings(bar: String) = ScoreSection.TOKEN.findAll(bar).any { it.value[0] != '"' && it.value != "-" }
             var found = false
             for (i in vocal.asReversed()) {
                 val bars = ScoreSection.bars(lines[i]).toMutableList()
@@ -56,7 +55,7 @@ internal class OutroRequest(val request: SongRequest, val rested: SongRequest?, 
                         lines[i] = bars.joinToString("|", postfix = "|")
                         return lines.joinToString("\n").takeIf { sings(bars[b]) && ScoreSection.valid(it) }
                     }
-                    bars[b] = TOKEN.replace(bars[b]) { if (it.value[0] == '"') it.value else if (it.value == "-") "" else "z" }
+                    bars[b] = ScoreSection.rest(bars[b])
                 }
                 lines[i] = bars.joinToString("|", postfix = "|")
             }

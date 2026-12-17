@@ -45,7 +45,8 @@ public data class EndingPlan(
             "redo" to fix?.tokens.orEmpty(), "new_ending" to (fix?.newEnding ?: false), "variant" to (fix?.variant ?: 0),
             "outro" to json(outroRequest), "rested" to json(restedRequest),
             "sections" to sections.map {
-                linkedMapOf("request" to json(it.request), "from" to it.fromFrame, "to" to it.toFrame, "back" to it.backFrame, "words" to it.words)
+                linkedMapOf("request" to json(it.request), "from" to it.fromFrame, "to" to it.toFrame, "back" to it.backFrame, "words" to it.words,
+                    "unsung" to json(it.unsung))
             },
         ))
     }
