@@ -53,5 +53,8 @@ internal object NativeEngine {
 
     @JvmStatic external fun nativeCancel()
 
+    /** Rest after each engine step, in percent of the step's time; -1 pauses until the next call ([com.postcog.yue2.core.engine.HeatGovernor]). */
+    @JvmStatic external fun nativeRest(percent: Int)
+
     @JvmStatic external fun nativeVersion(): String
 }

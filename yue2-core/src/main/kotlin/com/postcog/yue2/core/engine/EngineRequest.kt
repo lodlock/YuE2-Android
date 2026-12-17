@@ -29,6 +29,8 @@ public data class EngineOptions(
     val endWithScore: Boolean = true,
     /** What to do when the song leaves its score; needs [endWithScore]. */
     val faults: FaultMode = FaultMode.ASK,
+    /** What to do when the phone gets hot. */
+    val heat: HeatMode = HeatMode.EASE,
 ) {
     init {
         require(durationSeconds > 0 && durationSeconds <= 600) { "duration must be in (0, 600] seconds" }

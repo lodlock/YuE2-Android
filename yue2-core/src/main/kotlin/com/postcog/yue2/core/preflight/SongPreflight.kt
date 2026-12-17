@@ -134,7 +134,7 @@ public object SongPreflight {
                 )
             }
             if (score.voice("Vocal").notes.isEmpty() && lyricsReport.sungLineCount > 0) {
-                findings.add(Finding(Severity.WARNING, "abc_vocal", "The Vocal voice has no notes, but the lyrics have words to sing"))
+                findings.add(Finding(Severity.WARNING, "abc_vocal", "The Vocal voice has no notes, but the lyrics have words to sing: the song will probably come out instrumental. Move the melody to sing from V: Ins to V: Vocal"))
             }
             BPM_IN_STYLE.find(style)?.groupValues?.get(1)?.toIntOrNull()?.let { styleBpm ->
                 if (styleBpm != score.bpm) {

@@ -16,7 +16,9 @@
 #include <jni.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <exception>
 #include <string>
@@ -36,9 +38,47 @@
 
 static std::atomic<bool> g_cancel{false};
 static std::atomic<bool> g_busy{false};
+static std::atomic<bool> g_fresh{true};  // no step timed yet in this job
 static JavaVM *          g_vm = nullptr;
 
-static bool is_cancelled(void *) { return g_cancel.load(); }
+// The pipeline asks between its steps (each music token, each flow step) whether to stop. That is also where a hot phone gets
+// its rest: a share of the time the step took, or a pause until the phone has cooled. Not in the VAE, which does not ask.
+static std::atomic<int> g_rest{0};  // percent of the step's time; -1: pause
+static double           g_rested_s = 0.0;
+
+static bool is_cancelled(void *) {
+    using clock = std::chrono::steady_clock;
+    static clock::time_point last;
+    static int               said = 0;
+    static bool              waited = false;  // a full pause did not cool the phone
+    const clock::time_point  start = clock::now();
+    const double             busy  = g_fresh.exchange(false) ? 0.0 : std::chrono::duration<double>(start - last).count();
+    if (busy == 0.0) said = 0, waited = false;
+    auto elapsed = [&] { return std::chrono::duration<double>(clock::now() - start).count(); };
+    for (bool held = false; !g_cancel.load();) {
+        const int wanted  = g_rest.load();
+        if (wanted >= 0) waited = false;
+        const int percent = wanted < 0 && waited ? 100 : wanted;
+        if (percent != said) {
+            if (percent < 0) fprintf(stderr, "[Heat] the phone is very hot: pausing until it has cooled\n");
+            else if (percent > 0) fprintf(stderr, "[Heat] the phone is hot: resting %d%% of each step's time\n", percent);
+            else fprintf(stderr, "[Heat] cooled down: full speed again\n");
+            said = percent;
+        }
+        if (percent >= 0 && held) break;
+        // A phone that stays hot for ten minutes without work is not heated by this job: go on gently
+        if (percent < 0 && elapsed() >= 600.0) {
+            waited = true;
+            continue;
+        }
+        if (percent >= 0 && elapsed() >= std::min(20.0, busy * percent / 100.0)) break;
+        held = percent < 0;
+        std::this_thread::sleep_for(std::chrono::milliseconds(held ? 250 : 5));
+    }
+    g_rested_s += elapsed();
+    last = clock::now();
+    return g_cancel.load();
+}
 
 JNIEXPORT jint JNI_OnLoad(JavaVM * vm, void *) {
     g_vm = vm;
@@ -341,10 +381,10 @@ static std::string generate(const std::string & request_json,
 
     char nums[256];
     snprintf(nums, sizeof(nums),
-             "\"device\":\"%s\",\"seconds\":%.3f,\"frames\":%d,\"truncated\":%s,\"lm_seed\":%lld,\"seed\":%lld,\"score_generated\":%s,\"faded_s\":%.2f",
+             "\"device\":\"%s\",\"seconds\":%.3f,\"frames\":%d,\"truncated\":%s,\"lm_seed\":%lld,\"seed\":%lld,\"score_generated\":%s,\"faded_s\":%.2f,\"rested_s\":%.1f",
              (yue2_split_layer > 0 ? device + "+" + yue2_split_device : device).c_str(), (double) song.T_audio / YUE2_SAMPLE_RATE, song.T_lat, song.truncated ? "true" : "false",
              (long long) replay.lm_seed, (long long) replay.seed,
-             r.cot != "off" && r.abc.empty() && !song.score.empty() ? "true" : "false", faded_s);
+             r.cot != "off" && r.abc.empty() && !song.score.empty() ? "true" : "false", faded_s, g_rested_s);
     std::string faults;  // what the checks found: fixed already, or only reported (yue2_ask)
     for (const Yue2Fault & f : yue2_faults) {
         char one[64];
@@ -388,7 +428,9 @@ static std::string transcribe(const std::string & model_path, const std::string 
 // Runs one job with its stderr going to the listener, and turns exceptions into a failure result.
 template <typename Job> static jstring run_job(JNIEnv * env, jobject listener, int cpu_threads, Job job) {
     if (g_busy.exchange(true)) return env->NewStringUTF(failure("busy", "another job is already running").c_str());
-    g_cancel = false;
+    g_cancel   = false;
+    g_fresh    = true;
+    g_rested_s = 0.0;
     yue2_cpu_threads_override = cpu_threads > 0 ? cpu_threads : 0;  // see CMakeLists.txt
 
     jclass    cls     = env->GetObjectClass(listener);
@@ -440,6 +482,10 @@ Java_com_postcog_yue2_runtime_engine_NativeEngine_nativeTranscribe(JNIEnv * env,
 
 extern "C" JNIEXPORT void JNICALL Java_com_postcog_yue2_runtime_engine_NativeEngine_nativeCancel(JNIEnv *, jclass) {
     g_cancel = true;
+}
+
+extern "C" JNIEXPORT void JNICALL Java_com_postcog_yue2_runtime_engine_NativeEngine_nativeRest(JNIEnv *, jclass, jint percent) {
+    g_rest = (int) percent;
 }
 
 extern "C" JNIEXPORT jstring JNICALL Java_com_postcog_yue2_runtime_engine_NativeEngine_nativeVersion(JNIEnv * env,

@@ -21,6 +21,7 @@ import com.postcog.yue2.core.abc.NativeAbc
 import com.postcog.yue2.core.engine.ComputeDevice
 import com.postcog.yue2.core.engine.EndingPlan
 import com.postcog.yue2.core.engine.FaultMode
+import com.postcog.yue2.core.engine.HeatMode
 import com.postcog.yue2.core.engine.SongFault
 import com.postcog.yue2.core.engine.SongFix
 import com.postcog.yue2.core.engine.NpuMemoryCheck
@@ -67,6 +68,7 @@ class EngineSections(
     private lateinit var sessionsSpinner: Spinner
     private lateinit var endBox: android.widget.CheckBox
     private lateinit var faultSpinner: Spinner
+    private lateinit var heatSpinner: Spinner
     private lateinit var estimateOut: TextView
     private lateinit var progress: ProgressBar
     private lateinit var genOut: TextView
@@ -77,6 +79,7 @@ class EngineSections(
     private var libraryShown: List<String>? = null
     private var libraryAll = false
     private val refresh: () -> Unit = { render() }
+    private val tick = Runnable { render() }
 
     fun build(col: LinearLayout) {
         col.addView(a.heading("3. Models"))
@@ -138,6 +141,15 @@ class EngineSections(
         })
         col.addView(a.note("NPU power: Burst is fastest but a full song made the phone hot (thermal \"severe\" after about " +
             "five minutes). Sustained holds steadier clocks; Balanced runs coolest and slowest."))
+        heatSpinner = Spinner(a).apply {
+            adapter = ArrayAdapter(a, android.R.layout.simple_spinner_dropdown_item, HeatMode.entries.map { it.label })
+            setSelection(HeatMode.fromWire(prefs.getString("heat", null)).ordinal)
+        }
+        col.addView(labelled("When the phone gets hot", heatSpinner))
+        col.addView(a.note("⚠️ Making songs is heavy work for a phone, and it gets hot, above all with several songs in a row, songs over " +
+            "three minutes, or while charging. Heat also ages the battery. Let the phone cool between songs, take it out of its case, " +
+            "and unplug it if you can. With the first two choices the engine rests between steps when Android reports heat, and pauses " +
+            "at “severe” until it has cooled, so a song can take longer. The sound is the same."))
         sessionsSpinner = Spinner(a).apply {
             adapter = ArrayAdapter(a, android.R.layout.simple_spinner_dropdown_item, NpuSessions.entries.map { it.label })
             setSelection(NpuSessions.fromWire(prefs.getString("npu_sessions", null)).ordinal)
@@ -201,12 +213,14 @@ class EngineSections(
     fun onResume() { jobs.listen(refresh); render() }
     fun onPause() {
         jobs.unlisten(refresh)
+        genOut.removeCallbacks(tick)
         prefs.edit()
             .putString("backbone", backbone().id)
             .putString("duration", durationIn.text.toString())
             .putString("steps", stepsIn.text.toString())
             .putBoolean("end_with_score", endBox.isChecked)
             .putString("faults", faults().wire)
+            .putString("heat", heat().wire)
             .putString("format", FORMATS[formatSpinner.selectedItemPosition])
             .putInt("threads", THREADS[threadsSpinner.selectedItemPosition])
             .putString("device", device().wire)
@@ -228,6 +242,8 @@ class EngineSections(
     private fun powerMode() = NpuPowerMode.entries[powerSpinner.selectedItemPosition]
 
     private fun sessions() = NpuSessions.entries[sessionsSpinner.selectedItemPosition]
+
+    private fun heat() = HeatMode.entries[heatSpinner.selectedItemPosition]
 
     private fun faults() = FaultMode.entries[faultSpinner.selectedItemPosition]
 
@@ -255,11 +271,15 @@ class EngineSections(
         val running = jobs.generationRunning
         if (running) a.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else a.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // Keeps the clock going while a hot phone pauses and no line arrives
+        genOut.removeCallbacks(tick)
+        if (running) genOut.postDelayed(tick, 1000)
         progress.progress = ((g?.fraction ?: 0.0) * 1000).toInt()
         progress.isIndeterminate = running && g?.fraction == null
         genOut.text = when {
             g == null -> "Nothing generated yet."
-            running -> "⏳ ${g.stage} · ${elapsed(g.startedAt)}" + (g.fraction?.let { " · ${(it * 100).toInt()}% of this stage" } ?: "")
+            running -> "⏳ ${g.stage} · ${elapsed(g.startedAt)}" + (g.fraction?.let { " · ${(it * 100).toInt()}% of this stage" } ?: "") +
+                (g.heat?.let { "\n🌡️ Heat: $it." } ?: "")
             g.result?.ok == true && g.transcription ->
                 "✅ Score written in ${elapsed(g.startedAt)} from ${"%.1f".format(g.result.seconds)} s of audio: tap “Show score”. " +
                     "It is the transcriber's best guess, so check it by ear."
@@ -269,6 +289,7 @@ class EngineSections(
                         (if (r.fadedSeconds > 0) "; the last ${"%.0f".format(r.fadedSeconds)} s fade out." else ".") +
                         " A longer duration lets it reach its own ending." else "\nThe model ended the song itself.") +
                     faultText(r.faults, r.faultsFixed) +
+                    (if (r.restedSeconds >= 1) "\n🌡️ The engine rested ${"%.0f".format(r.restedSeconds)} s because the phone was hot." else "") +
                     (if (r.scoreGenerated) "\nThe model wrote its own score: tap “Show score” to see, copy or reuse it." else "") +
                     (if (r.timingSummary.isNotEmpty()) "\n\n" + r.timingSummary else "")
             }
@@ -408,6 +429,12 @@ class EngineSections(
         val opt = current.copy(durationSeconds = duration, steps = s.info?.steps?.takeIf { it > 0 } ?: current.steps, endWithScore = true)
         val plan = EndingPlan.of(base.request, opt)
         if (newEnding && (plan == null || plan.outroStartFrame == 0)) return a.toast("This song's score has no instrumental outro to play again.")
+        if (warnIfHot(opt.heat) { launchFix(s, base, opt, newEnding) }) return
+        launchFix(s, base, opt, newEnding)
+    }
+
+    private fun launchFix(s: com.postcog.yue2.runtime.library.SongLibrary.SavedSong, base: com.postcog.yue2.runtime.library.SongLibrary.Base,
+                          opt: EngineOptions, newEnding: Boolean) {
         val model = ModelManifest.BACKBONES.firstOrNull { it.fileName == s.info?.backbone } ?: backbone()
         askNotifications()
         val err = jobs.generate(base.request, opt, model, ModelManifest.VAE_F32,
@@ -513,6 +540,7 @@ class EngineSections(
             npuSessions = sessions(),
             endWithScore = endBox.isChecked,
             faults = faults(),
+            heat = heat(),
         )
     } catch (e: Exception) {
         genOut.text = "❌ Duration must be 1–600 seconds and steps 1–200."
@@ -586,6 +614,26 @@ class EngineSections(
     }
 
     private fun start(request: SongRequest, opt: EngineOptions) {
+        if (warnIfHot(opt.heat) { launch(request, opt) }) return
+        launch(request, opt)
+    }
+
+    /** Android's thermal status is moderate or worse: says so, and runs [go] if the user still wants to. */
+    private fun warnIfHot(mode: HeatMode, go: () -> Unit): Boolean {
+        val status = if (Build.VERSION.SDK_INT >= 29) a.getSystemService(android.os.PowerManager::class.java).currentThermalStatus else 0
+        if (status < android.os.PowerManager.THERMAL_STATUS_MODERATE || jobs.generationRunning) return false
+        diag.info("generate.heat_warning", "the phone is hot before the start", mapOf("thermal_status" to status, "heat" to mode.wire))
+        android.app.AlertDialog.Builder(a)
+            .setTitle("The phone is hot")
+            .setMessage("Android reports heat, probably from an earlier song. Waiting ten minutes or so is better for the phone. " +
+                (if (mode == HeatMode.FULL) "The heat setting is “full speed”, so it will get hotter." else "If you start now, the engine will rest along the way, so the song takes longer."))
+            .setPositiveButton("Start anyway") { _, _ -> go() }
+            .setNegativeButton("Wait", null)
+            .show()
+        return true
+    }
+
+    private fun launch(request: SongRequest, opt: EngineOptions) {
         askNotifications()
         val err = jobs.generate(request, opt, backbone(), ModelManifest.VAE_F32)
         if (err != null) {
@@ -601,7 +649,7 @@ class EngineSections(
         val req = SongRequest(com.postcog.yue2.core.Samples.STYLE, com.postcog.yue2.core.Samples.LYRICS,
             com.postcog.yue2.core.protocol.Cot.FULL, abc = com.postcog.yue2.core.Samples.ABC)
         val opt = EngineOptions(durationSeconds = 5.0, steps = 8, outputFormat = "mp3", cpuThreads = threads, device = device(),
-            powerMode = powerMode(), npuSessions = sessions())
+            powerMode = powerMode(), npuSessions = sessions(), heat = HeatMode.FULL) // a measurement: no rests
         diag.info("speed_test", "quick speed test", mapOf("cpu_threads" to threads, "device" to device().wire,
             "power_mode" to powerMode().wire, "npu_sessions" to sessions().wire, "backbone" to backbone().id))
         val err = jobs.generate(req, opt, backbone(), ModelManifest.VAE_F32, speedTest = true)
