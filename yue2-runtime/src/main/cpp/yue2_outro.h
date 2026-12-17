@@ -1,6 +1,6 @@
 // Keeps a song's singing where its score puts it (ours, MIT; the table in yue2_sung_table.h has its own
 // note). Used by patch yue2-end-push inside yue2_generate. The table scores every music token as sung
-// or instrumental; averages over a second or two tell the two apart well. Four checks:
+// or instrumental; averages over a second or two tell the two apart well. Five checks:
 //
 // 1. An instrumental outro that sings. The model often copies an earlier chorus into an outro whose score
 //    has no sung notes. The score says where the last sung note ends (yue2_outro_start, a music
@@ -26,10 +26,18 @@
 //    higher in the others). The song is drawn again from the previous section, including an
 //    instrumental part before it, where the skip usually happens: starting after that part worked in 0 of 6 tries,
 //    before it in 5 of 6.
+// 5. An interlude that moved: the model sings through it and rests in the section after it. The average sung score of
+//    the interlude was 0.44 above that section's in such a song, and at least 0.13 below it in good ones.
+//    Compare the two: a fixed limit fails, because a soft singer with long gaps scores below zero.
+//
+// Songs run up to 4 s early or late against their score, so the outro check first finds where the last verse really starts
+// (yue2_outro_align) and expects its end as much later as in the score (7.6 to 8.1 s for 7.4 in 6 songs). A late song gets its outro
+// and its end moved by as much; cutting at the scored time destroyed the last verse of two good songs.
 //
 // Do not steer the draw with the same scores (lowering "sung" tokens): tried, and the model sang in 7 of
 // 10 outros with tokens the check no longer recognised.
 #pragma once
+#include "prompt.h"
 #include "qwen3-lm.h"
 #include "yue2_hooks.h"
 #include "yue2_sung_table.h"
@@ -52,6 +60,7 @@ static const int   YUE2_REST_SLACK        = 100;   // check 3
 static const int   YUE2_REST_TRIES        = 6;
 static const float YUE2_REST_SUNG         = 0.1f;  // singing for sure: the rest is over
 static const float YUE2_SECTION_BEHIND    = -0.3f;  // check 4, log-likelihood per token against the best earlier section
+static const float YUE2_REST_MOVED        = 0.2f;   // check 5
 static const int   YUE2_SECTION_TRIES     = 6;
 
 struct Yue2SectionCheck {
@@ -70,6 +79,8 @@ inline int              yue2_outro_from  = 0;
 inline bool             yue2_outro_short = false;  // the redraw just asked for uses the short memory
 inline int              yue2_outro_cut   = 0;      // the gap found after the last line; 0: none yet
 inline int              yue2_outro_quiet = 0;      // nothing may be sung from here; 0: from yue2_outro_start
+inline int              yue2_outro_end   = 0;      // where the lyrics should end in this take; 0: not known
+inline bool             yue2_outro_aligned = false;
 inline int              yue2_rest_limit  = 0;      // 0: check 3 off
 inline int              yue2_rest_from   = -1;     // where the current instrumental stretch began
 inline int              yue2_rest_tries  = 0;
@@ -92,6 +103,8 @@ inline void yue2_outro_begin(int start, int rest_limit) {
     yue2_outro_seed  = 0;
     yue2_outro_cut   = 0;
     yue2_outro_quiet = 0;
+    yue2_outro_end   = 0;
+    yue2_outro_aligned = false;
     yue2_rest_limit  = rest_limit;
     yue2_rest_from   = -1;
     yue2_rest_tries  = 0;
@@ -107,13 +120,16 @@ inline float yue2_sung_score(const std::vector<int> & tokens, int codec_offset, 
     return (float) sum / window / YUE2_SUNG_SCALE;
 }
 
-// The middle of the most instrumental window from 4 s before to 2 s after the last sung note.
+// The middle of the most instrumental window around where the lyrics should end, or, when that is not
+// known, from 4 s before to 2 s after the last sung note.
 inline int yue2_outro_gap(const std::vector<int> & tokens, int codec_offset) {
     const int half = YUE2_DIP_WINDOW / 2;
     int       best = yue2_outro_start;
     float     low  = 1e9f;
-    for (int c = std::max({ half, yue2_outro_from + 1, yue2_outro_start - 100 });
-         c <= yue2_outro_start + 50 && c + half <= (int) tokens.size(); c++) {
+    const int from = yue2_outro_end > 0 ? yue2_outro_end - 25 : yue2_outro_start - 100;
+    const int to   = yue2_outro_end > 0 ? yue2_outro_end + 37 : yue2_outro_start + 50;
+    for (int c = std::max({ half, yue2_outro_from + 1, from });
+         c <= to && c + half <= (int) tokens.size(); c++) {
         const float s = yue2_sung_score(tokens, codec_offset, c + half, YUE2_DIP_WINDOW);
         if (s < low) {
             low  = s;
@@ -186,59 +202,113 @@ inline int yue2_outro_check(const std::vector<int> & tokens, int codec_offset) {
     return keep;
 }
 
-// Average log-likelihood of music tokens [from, to) after a section's prompt. Uses the free rows of the KV cache behind the
-// song and leaves the song's own rows alone. NAN when they do not suffice.
-inline float yue2_section_fit(Qwen3LM * lm, Qw3lmKvCache * kv, int set, const std::vector<int> & prompt, const std::vector<int> & tokens,
-                              int from, int to, int row0, int rows, std::vector<float> & logits) {
+// Log-likelihood of each music token in [from, to) after a section's prompt. Uses the free rows of the KV cache behind the
+// song and leaves the song's own rows alone. Empty when they do not suffice.
+inline std::vector<float> yue2_section_rate(Qwen3LM * lm, Qw3lmKvCache * kv, int set, const std::vector<int> & prompt,
+                                            const std::vector<int> & tokens, int from, int to, int row0, int rows) {
     const int        song = kv->pos[set], n = to - from;
     std::vector<int> ids  = prompt;
     ids.insert(ids.end(), tokens.begin() + from, tokens.begin() + to - 1);
-    if (song + (int) ids.size() > kv->cfg.max_seq_len) return NAN;
-    logits.resize((size_t) n * rows);
+    if (song + (int) ids.size() > kv->cfg.max_seq_len) return {};
+    std::vector<float> logits((size_t) n * rows), rate(n);
     qw3lm_forward(lm, kv, ids.data(), (int) ids.size(), set, logits.data(), row0, rows, song, n);
     qw3lm_kv_trim(kv, set, song);
-    double sum = 0;
     for (int t = 0; t < n; t++) {
         const float * row = logits.data() + (size_t) t * rows;
         const float   top = *std::max_element(row, row + rows);
         double        z   = 0;
         for (int i = 0; i < rows; i++) z += std::exp(row[i] - top);
-        sum += row[tokens[from + t] - row0] - top - std::log(z);
+        rate[t] = (float) (row[tokens[from + t] - row0] - top - std::log(z));
     }
-    return (float) (sum / n);
+    return rate;
 }
 
-// Check 4, called after each music token. Returns how many tokens to keep, or -1 to go on.
+inline float yue2_section_fit(Qwen3LM * lm, Qw3lmKvCache * kv, int set, const std::vector<int> & prompt,
+                              const std::vector<int> & tokens, int from, int to, int row0, int rows) {
+    const std::vector<float> rate = yue2_section_rate(lm, kv, set, prompt, tokens, from, to, row0, rows);
+    if (rate.empty()) return NAN;
+    double sum = 0;
+    for (float r : rate) sum += r;
+    return (float) (sum / rate.size());
+}
+
+// Finds where the last sung section starts in this take: the point where the music stops fitting the words of the
+// section before it and starts fitting its own.
+inline void yue2_outro_align(Qwen3LM * lm, Qw3lmKvCache * kv, int set, const std::vector<int> & tokens, int row0, int rows) {
+    yue2_outro_aligned = true;
+    const size_t count = yue2_sections.size();
+    if (count < 2) return;
+    const Yue2SectionCheck &before = yue2_sections[count - 2], &last = yue2_sections[count - 1];
+    if (before.words == last.words || before.to != last.from) return;  // same words, or a rest between them
+    const int                n    = (int) tokens.size();
+    const int                from = std::max(1, before.from - 100);
+    const std::vector<float> a    = yue2_section_rate(lm, kv, set, before.prompt, tokens, from, n, row0, rows);
+    const std::vector<float> b    = yue2_section_rate(lm, kv, set, last.prompt, tokens, from, n, row0, rows);
+    if (a.empty() || b.empty()) return;
+    double sum = 0, top = -1e30;
+    int    start = 0;
+    for (int i = from; i <= n - 50; i++) {
+        if (i >= last.from - 150 && sum > top) {
+            top   = sum;
+            start = i;
+        }
+        sum += a[i - from] - b[i - from];
+    }
+    if (start == 0) return;
+    yue2_outro_end  = start + yue2_outro_start - last.from;
+    yue2_outro_from = start;
+    const int late  = std::max(0, yue2_outro_end - yue2_outro_start);
+    yue2_outro_start += late;
+    if (yue2_end_stop > 0) {
+        yue2_end_start += late;
+        yue2_end_stop += late;
+    }
+    fprintf(stderr, "[Ending] the last sung section starts at %.1f s (score %.1f s) and should end at %.1f s; outro moved by %.1f s\n",
+            start / 25.0, last.from / 25.0, yue2_outro_end / 25.0, late / 25.0);
+}
+
+// Checks 4 and 5, called after each music token. Returns how many tokens to keep, or -1 to go on.
 inline int yue2_section_check(Qwen3LM * lm, Qw3lmKvCache * kv, int set, const std::vector<int> & tokens, int row0, int rows) {
+    if (yue2_outro_start > 0 && !yue2_outro_aligned && !yue2_sections.empty() &&
+        (int) tokens.size() >= std::max(yue2_outro_start, std::min(yue2_sections.back().to + 1, yue2_outro_start + 50))) {
+        yue2_section_next = yue2_sections.size();
+        yue2_outro_align(lm, kv, set, tokens, row0, rows);
+        return -1;
+    }
     if (yue2_section_next >= yue2_sections.size() || (int) tokens.size() < yue2_sections[yue2_section_next].to) return -1;
     const size_t             k = yue2_section_next++;
     const Yue2SectionCheck & s = yue2_sections[k];
-    std::vector<float>       logits;
+    const int                rest   = k > 0 ? s.from - yue2_sections[k - 1].to : 0;
+    const bool               silent = rest >= YUE2_REST_SLACK &&
+                        yue2_sung_score(tokens, YUE2_CODEC_OFFSET, s.from, rest) -
+                                yue2_sung_score(tokens, YUE2_CODEC_OFFSET, s.to, s.to - s.from) > YUE2_REST_MOVED;
     float                    own = NAN, before = -1e9f;
-    for (size_t j = k; j-- > 0 && k - j <= 2;) {
+    for (size_t j = k; j-- > 0 && k - j <= 2 && !silent;) {
         if (yue2_sections[j].words == s.words) continue;
-        if (std::isnan(own)) own = yue2_section_fit(lm, kv, set, s.prompt, tokens, s.from, s.to, row0, rows, logits);
-        before = std::max(before, yue2_section_fit(lm, kv, set, yue2_sections[j].prompt, tokens, s.from, s.to, row0, rows, logits));
+        if (std::isnan(own)) own = yue2_section_fit(lm, kv, set, s.prompt, tokens, s.from, s.to, row0, rows);
+        before = std::max(before, yue2_section_fit(lm, kv, set, yue2_sections[j].prompt, tokens, s.from, s.to, row0, rows));
     }
-    if (std::isnan(own) || before == -1e9f) {
+    if (!silent && (std::isnan(own) || before == -1e9f)) {
         if (k > 0) fprintf(stderr, "[Ending] section %zu of %zu not checked\n", k + 1, yue2_sections.size());
         return -1;
     }
-    fprintf(stderr, "[Ending] section %zu of %zu: own words %.2f, earlier words %.2f\n", k + 1, yue2_sections.size(), own, before);
-    if (own - before >= YUE2_SECTION_BEHIND) return -1;
+    if (!silent) {
+        fprintf(stderr, "[Ending] section %zu of %zu: own words %.2f, earlier words %.2f\n", k + 1, yue2_sections.size(), own, before);
+        if (own - before >= YUE2_SECTION_BEHIND) return -1;
+    }
     if (++yue2_section_tries > YUE2_SECTION_TRIES) {
-        fprintf(stderr, "[Ending] the song is behind its score in every try: it may lose its last words\n");
-        yue2_sections.clear();
+        fprintf(stderr, "[Ending] the song does not follow its score in any try: it may lose words\n");
+        yue2_section_next = yue2_sections.size();  // yue2_outro_align still needs them
         return -1;
     }
-    const size_t back = k - std::min(k, (size_t) (yue2_section_tries <= 2 ? 1 : yue2_section_tries <= 4 ? 2 : 3));
+    const size_t back = k - std::min(k, (size_t) (yue2_section_tries <= 2 ? 1 : yue2_section_tries <= 4 ? 2 : 3) - (silent ? 1 : 0));
     const int    keep = yue2_sections[back].back;
     yue2_section_next = 0;
     while (yue2_sections[yue2_section_next].to <= keep) yue2_section_next++;
     yue2_rest_from = -1;
     yue2_outro_seed += 1000003;
     yue2_outro_short = false;
-    fprintf(stderr, "[Ending] the song sings an earlier section at %.1f s: drawing again from %.1f s (try %d of %d)\n",
-            tokens.size() / 25.0, keep / 25.0, yue2_section_tries, YUE2_SECTION_TRIES);
+    fprintf(stderr, "[Ending] the song %s at %.1f s: drawing again from %.1f s (try %d of %d)\n",
+            silent ? "sings through an interlude" : "sings an earlier section", tokens.size() / 25.0, keep / 25.0, yue2_section_tries, YUE2_SECTION_TRIES);
     return keep;
 }
