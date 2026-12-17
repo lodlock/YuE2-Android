@@ -129,6 +129,13 @@ Done on the phone on 2026-12-16: 1, 2, 4, New ending once (3), and opening Lyric
 5. The same on a song made in *full* mode with an empty ABC box.
 6. **Lyrics** on a song: Copy, Share and Use in section 2.
 
+## What to test (long songs, song files, melody)
+
+1. A song of three minutes or more: the log says `1 chunk`, and the sound does not change suddenly near 2:45.
+2. Section 2: **Play / stop melody** plays the score at once. A score with a mistake says what is wrong instead.
+3. **Save to Music** a song, then load it with **Song file made here…** in section 2: style, lyrics, score, mode and seed come back.
+   Try mp3 and flac. A music player that shows lyrics should show them.
+
 ## What to test (scores)
 
 1. Section 5: **Score** on a song shows its ABC. **Copy**, **Share** and **Use in section 2** should work. Also make a short

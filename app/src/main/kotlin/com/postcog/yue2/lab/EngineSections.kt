@@ -193,7 +193,8 @@ class EngineSections(
         col.addView(a.note("Every finished song is kept here until you delete it. “Use as base” loads its style, lyrics, " +
             "score and seed back into section 2. “Lyrics” shows the words it was given and “Score” the ABC it was sung from, yours or the one the model wrote; " +
             "for a song made without a score it offers to write one down from the audio. “Fix / new ending” makes another version of a song that has a score and " +
-            "keeps this one. Uninstalling the app removes these songs; “Save to Music” makes a copy that stays."))
+            "keeps this one. Each audio file carries its lyrics, score, seed and settings, so " +
+            "“Song file made here” in section 2 can load them back; whoever you share it with can read them too. Uninstalling the app removes these songs; “Save to Music” makes a copy that stays."))
         libraryCol = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }.also { col.addView(it) }
     }
 
@@ -310,13 +311,18 @@ class EngineSections(
                 },
                 a.button("Lyrics") { showLyrics(s.id) },
                 *(if (s.score != null && s.info?.speedTest != true) arrayOf(a.button("Fix / new ending") { offerFix(s) }) else emptyArray()),
-                a.button("Save to Music") { saveToMusic(s) },
-                a.button("Share") { share(s.audio) },
+                a.button("Save to Music") { withRecipe(s.id) { saveToMusic(s) } },
+                a.button("Share") { withRecipe(s.id) { share(s.audio) } },
                 a.button("Delete") { confirmDeleteSong(s.id, date) },
             ))
         }
         if (songs.size > LIBRARY_FIRST) libraryCol.addView(a.button(
             if (libraryAll) "Show fewer" else "Show all ${songs.size} songs") { libraryAll = !libraryAll; renderLibrary(force = true) })
+    }
+
+    /** Songs made before the app wrote their inputs into the file get them now. */
+    private fun withRecipe(id: String, then: () -> Unit) {
+        Thread({ jobs.embedRecipe(id); a.runOnUiThread { if (!a.isDestroyed) then() } }, "yue2-tags").start()
     }
 
     // ---- Scores ----------------------------------------------------------------------------
@@ -328,7 +334,7 @@ class EngineSections(
             return
         }
         diag.info("score.show", "score shown", mapOf("abc_chars" to abc.length))
-        showText("Score (ABC)", abc, wrap = false, onShare = { share(file) }) {
+        showText("Score (ABC)", abc, wrap = false, onShare = { share(file) }, a.button("Play melody") { a.playMelody(abc) }) {
             loadScore(abc)
             a.toast("Score loaded into section 2. Style and lyrics are unchanged.")
         }
@@ -350,7 +356,7 @@ class EngineSections(
         }
     }
 
-    private fun showText(title: String, body: String, wrap: Boolean, onShare: () -> Unit, onUse: () -> Unit) {
+    private fun showText(title: String, body: String, wrap: Boolean, onShare: () -> Unit, vararg extra: View, onUse: () -> Unit) {
         val text = a.output().apply { text = body; setHorizontallyScrolling(!wrap) }
         val buttons = a.row(
             a.button("Copy") {
@@ -359,6 +365,7 @@ class EngineSections(
                 a.toast("$title copied")
             },
             a.button("Share") { onShare() },
+            *extra,
         )
         android.app.AlertDialog.Builder(a)
             .setTitle(title)
