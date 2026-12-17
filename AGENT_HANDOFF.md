@@ -263,7 +263,11 @@ heard the 165.2 s song: instrumental outro, then the chorus came back at 2:42 an
     job that has made nothing, and keeps one that has.
   - Host: paused while loading (nothing to lose), in the music, in the sound (same music after continuing) and in the decoder (stops between tiles;
     the decoder starts over, under 45 s).
-  - First thing to do with the phone: the "Pause button" list in `docs/TESTING.md`.
+  - Phone (build 36, 2026-12-17): Pause in the app right after the music was written stopped in 6 s, the engine process ended (only the
+    app's own ~200 MB left) and the job was kept; Pause in the notification during the sound stopped in 3.4 s; Continue went on from sound steps
+    14 and 2 to finished songs. Not yet on the phone: a pause while the model loads or writes music (host-tested, and a force-close in the music
+    works on the phone). Found and fixed after build 36: while a continued song ran, "My songs" still showed its old Continue button
+    (it only answered "already being generated").
 - **Other YuE2 apps (read for ideas, no code taken):** YuE2 Studio has nothing for a singing outro beyond its tags. YuE2-ComfyUI
   (Apache-2.0) measured that one empty bar at the end of a score cuts singing past it from 5 of 18 to 7 of 64 songs,
   and redraws single sections with the model choosing the join: useful for section regeneration. The "min tokens"
