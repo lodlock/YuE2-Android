@@ -281,7 +281,7 @@ static std::string generate(const std::string & request_json,
     yue2_end_forced = false;
     yue2_outro_begin(outro_start, rest_limit);
     if (outro_start > 0) {
-        fprintf(stderr, "[Ending] the score has no singing from %.1f s: an outro that sings is drawn again\n", outro_start / 25.0);
+        fprintf(stderr, "[Ending] the score has no singing from %.1f s: an outro that sings is a fault\n", outro_start / 25.0);
     }
     if (end_start > 0) {
         fprintf(stderr, "[Ending] ending with the score: the end token is raised from %.2f s, and the song stops by %.2f s\n",
@@ -311,6 +311,7 @@ static std::string generate(const std::string & request_json,
     store_free(store);
     if (!ok || songs.empty()) {
         if (g_cancel.load()) return failure("cancelled", "cancelled");
+        if (yue2_redo_clean) return failure("nothing_to_fix", "nothing to fix");
         return failure("generate", error.empty() ? "generation failed (see log)" : error);
     }
 
@@ -344,7 +345,14 @@ static std::string generate(const std::string & request_json,
              (yue2_split_layer > 0 ? device + "+" + yue2_split_device : device).c_str(), (double) song.T_audio / YUE2_SAMPLE_RATE, song.T_lat, song.truncated ? "true" : "false",
              (long long) replay.lm_seed, (long long) replay.seed,
              r.cot != "off" && r.abc.empty() && !song.score.empty() ? "true" : "false", faded_s);
-    return "{\"ok\":true," + std::string(nums) + ",\"audio\":\"" + json_escape(audio_path) + "\",\"score\":\"" +
+    std::string faults;  // what the checks found: fixed already, or only reported (yue2_ask)
+    for (const Yue2Fault & f : yue2_faults) {
+        char one[64];
+        snprintf(one, sizeof(one), "%s{\"kind\":\"%s\",\"at\":%.1f}", faults.empty() ? "" : ",", f.kind, f.at / 25.0);
+        faults += one;
+    }
+    return "{\"ok\":true," + std::string(nums) + ",\"faults\":[" + faults + "],\"faults_fixed\":" + (yue2_ask ? "false" : "true") +
+           ",\"audio\":\"" + json_escape(audio_path) + "\",\"score\":\"" +
            json_escape(score.empty() ? "" : out_base + ".abc") + "\",\"replay\":\"" + json_escape(out_base + ".json") +
            "\"}";
 }

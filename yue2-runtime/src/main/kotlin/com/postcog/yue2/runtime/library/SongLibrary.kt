@@ -1,7 +1,9 @@
 package com.postcog.yue2.runtime.library
 
+import com.postcog.yue2.core.engine.SongFault
 import com.postcog.yue2.core.protocol.Cot
 import com.postcog.yue2.core.protocol.SongRequest
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
@@ -21,18 +23,25 @@ public class SongLibrary(private val root: File) {
         val steps: Int,
         val endedItself: Boolean,
         val speedTest: Boolean = false,
+        /** Where the song left its score, and whether those parts were drawn again. */
+        val faults: List<SongFault> = emptyList(),
+        val faultsFixed: Boolean = false,
+        /** The song this one is a new version of. */
+        val versionOf: String? = null,
     )
 
     public data class SavedSong(val id: String, val audio: File, val score: File?, val seconds: Double, val info: Info?)
 
     /** What "use as base" loads back into the song and generate sections. */
-    public data class Base(val request: SongRequest, val durationSeconds: Double?)
+    public data class Base(val request: SongRequest, val durationSeconds: Double?, val tokens: String = "")
 
     public fun record(id: String, info: Info) {
         folder(id).resolve(INFO).writeText(
             JSONObject().put("title", info.title).put("seconds", info.seconds).put("backbone", info.backbone)
                 .put("device", info.device).put("steps", info.steps).put("ended_itself", info.endedItself)
-                .put("speed_test", info.speedTest).toString(),
+                .put("speed_test", info.speedTest)
+                .put("faults", JSONArray(info.faults.map { JSONObject().put("kind", it.kind).put("at", it.seconds) }))
+                .put("faults_fixed", info.faultsFixed).putOpt("version_of", info.versionOf).toString(),
         )
     }
 
@@ -53,6 +62,7 @@ public class SongLibrary(private val root: File) {
         Base(
             SongRequest(o.getString("style"), o.getString("lyrics"), cot, seed = o.optLong("lm_seed", 831001), abc = abc),
             o.optDouble("duration", 0.0).takeIf { it > 0 },
+            o.optString("semantic_tokens", ""),
         )
     } catch (_: Exception) {
         null
@@ -75,7 +85,11 @@ public class SongLibrary(private val root: File) {
     private fun readInfo(dir: File): Info? = try {
         val o = JSONObject(dir.resolve(INFO).readText())
         Info(o.optString("title"), o.getDouble("seconds"), o.optString("backbone"), o.optString("device"), o.optInt("steps"),
-            o.optBoolean("ended_itself"), o.optBoolean("speed_test"))
+            o.optBoolean("ended_itself"), o.optBoolean("speed_test"),
+            o.optJSONArray("faults")?.let { f ->
+                (0 until f.length()).map { i -> f.getJSONObject(i).let { SongFault(it.getString("kind"), it.getDouble("at")) } }
+            }.orEmpty(),
+            o.optBoolean("faults_fixed"), o.optString("version_of", "").ifEmpty { null })
     } catch (_: Exception) {
         null
     }

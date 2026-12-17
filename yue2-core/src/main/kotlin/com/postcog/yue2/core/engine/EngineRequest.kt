@@ -27,6 +27,8 @@ public data class EngineOptions(
     val npuSessions: NpuSessions = NpuSessions.AUTO,
     /** Help a song with a supplied score end where the score ends; see [EndingPlan]. */
     val endWithScore: Boolean = true,
+    /** What to do when the song leaves its score; needs [endWithScore]. */
+    val faults: FaultMode = FaultMode.ASK,
 ) {
     init {
         require(durationSeconds > 0 && durationSeconds <= 600) { "duration must be in (0, 600] seconds" }

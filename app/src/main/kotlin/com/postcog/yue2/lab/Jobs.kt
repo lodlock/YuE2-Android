@@ -8,6 +8,7 @@ import android.provider.OpenableColumns
 import com.postcog.yue2.core.diag.Diagnostics
 import com.postcog.yue2.core.engine.EngineOptions
 import com.postcog.yue2.core.engine.EngineProgress
+import com.postcog.yue2.core.engine.SongFix
 import com.postcog.yue2.core.models.ModelAsset
 import com.postcog.yue2.core.models.ModelManifest
 import com.postcog.yue2.core.protocol.SongRequest
@@ -119,7 +120,8 @@ class Jobs(private val app: LabApp, private val diag: Diagnostics) {
 
     // ---- Generation ------------------------------------------------------------------------
 
-    fun generate(request: SongRequest, options: EngineOptions, backbone: ModelAsset, vae: ModelAsset, speedTest: Boolean = false): String? {
+    fun generate(request: SongRequest, options: EngineOptions, backbone: ModelAsset, vae: ModelAsset, speedTest: Boolean = false,
+                 fix: SongFix? = null, versionOf: String? = null): String? {
         if (generationRunning) return "a song is already being generated"
         if (transferRunning) return "wait for the model transfer to finish"
         if (!installer.installed(backbone)) return "${backbone.fileName} is not installed and verified"
@@ -145,9 +147,10 @@ class Jobs(private val app: LabApp, private val diag: Diagnostics) {
                 generation = generation?.copy(stage = if (result.ok) "done" else "failed", result = result)
                 try {
                     if (result.ok) library.record(stamp, SongLibrary.Info(
-                        title = if (speedTest) "Speed test" else request.style.trim().take(48), seconds = result.seconds,
+                        title = if (speedTest) "Speed test" else (if (fix == null) "" else if (fix.newEnding) "New ending: " else "Fixed: ") + request.style.trim().take(48), seconds = result.seconds,
                         backbone = backbone.fileName, device = result.device.orEmpty(), steps = options.steps,
                         endedItself = !result.truncated, speedTest = speedTest,
+                        faults = result.faults, faultsFixed = result.faultsFixed, versionOf = versionOf,
                     )) else library.discardIfEmpty(stamp)
                 } catch (e: Exception) {
                     diag.warn("library.record", "could not write the song's details", mapOf("id" to stamp, "error" to e.javaClass.simpleName))
@@ -155,7 +158,7 @@ class Jobs(private val app: LabApp, private val diag: Diagnostics) {
                 changed()
                 KeepAliveService.stopIfIdle(app, this@Jobs)
             }
-        })
+        }, fix)
         return null
     }
 

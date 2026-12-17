@@ -37,10 +37,12 @@ public data class EndingPlan(
      */
     val restFrames: Int = 0,
 ) {
-    /** [outroRequest], [restedRequest] and [sections] for the engine (yue2_redraw_plan.h). */
-    public fun redrawJson(options: EngineOptions): String {
+    /** [outroRequest], [restedRequest] and [sections] for the engine, and what to do with them (yue2_redraw_plan.h). */
+    public fun redrawJson(options: EngineOptions, fix: SongFix? = null): String {
         fun json(r: SongRequest?) = r?.let { EngineRequest.toJson(it, options) } ?: ""
         return Json.write(linkedMapOf(
+            "ask" to (fix == null && options.faults == FaultMode.ASK),
+            "redo" to fix?.tokens.orEmpty(), "new_ending" to (fix?.newEnding ?: false), "variant" to (fix?.variant ?: 0),
             "outro" to json(outroRequest), "rested" to json(restedRequest),
             "sections" to sections.map {
                 linkedMapOf("request" to json(it.request), "from" to it.fromFrame, "to" to it.toFrame, "back" to it.backFrame, "words" to it.words)

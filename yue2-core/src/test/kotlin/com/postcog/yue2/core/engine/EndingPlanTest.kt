@@ -111,6 +111,16 @@ class EndingPlanTest {
         assertTrue(p.redrawJson(o).contains("\"sections\":[{"))
     }
 
+    @Test fun asksOrFixes() {
+        val o = EngineOptions(60.0)
+        val p = EndingPlan.of(withOutro(4), o)!!
+        assertTrue(p.redrawJson(o).startsWith("{\"ask\":true,\"redo\":\"\",\"new_ending\":false,"))
+        assertTrue(p.redrawJson(o.copy(faults = FaultMode.AUTO)).startsWith("{\"ask\":false,"))
+        // A fix always changes the song, whatever the setting says
+        assertTrue(p.redrawJson(o, SongFix("1,2,3", true, 7)).startsWith("{\"ask\":false,\"redo\":\"1,2,3\",\"new_ending\":true,\"variant\":7,"))
+        assertEquals("Sings in the instrumental outro (noticed at 2:28)", SongFault("outro", 148.8).describe())
+    }
+
     @Test fun offWhenItCannotApply() {
         assertNull(EndingPlan.of(song, EngineOptions(60.0, endWithScore = false)))
         assertNull(EndingPlan.of(song, EngineOptions(5.0))) // the quick speed test
