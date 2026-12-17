@@ -1,5 +1,6 @@
 package com.postcog.yue2.runtime.library
 
+import com.postcog.yue2.core.engine.SongFault
 import com.postcog.yue2.core.protocol.Cot
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -33,7 +34,8 @@ class SongLibraryTest {
 
     @Test fun infoRoundTrips() {
         song("20261215-010000")
-        val info = SongLibrary.Info("a \"title\"", 190.0, "YuE2-3B-Q8_0.gguf", "HTP0", 32, endedItself = true)
+        val info = SongLibrary.Info("a \"title\"", 190.0, "YuE2-3B-Q8_0.gguf", "HTP0", 32, endedItself = true,
+            faults = listOf(SongFault("interlude", 59.5), SongFault("outro", 148.8)), faultsFixed = true, versionOf = "20261214-010000")
         lib.record("20261215-010000", info)
         assertEquals(info, lib.list().single().info)
         assertEquals(190.0, lib.list().single().seconds, 0.0)
@@ -46,10 +48,12 @@ class SongLibraryTest {
     }
 
     @Test fun baseLoadsTheInputsBack() {
-        song("20261215-010000", json = """{"style":"s","lyrics":"[Verse]\nl","abc":"X:1","duration":188.0,"lm_seed":42,"seed":42}""")
+        song("20261215-010000", json = """{"style":"s","lyrics":"[Verse]\nl","abc":"X:1","duration":188.0,"lm_seed":42,"seed":42,"semantic_tokens":"5,6"}""")
         val b = lib.base("20261215-010000")!!
         assertEquals(Cot.FULL, b.request.cot)
         assertEquals("X:1", b.request.abc)
+        assertEquals("[Verse]\nl", b.request.lyrics)
+        assertEquals("5,6", b.tokens)
         assertEquals(42L, b.request.seed)
         assertEquals(188.0, b.durationSeconds!!, 0.0)
         song("20261215-020000", json = """{"style":"s","lyrics":"l","cot":"off"}""")

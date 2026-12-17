@@ -49,5 +49,16 @@ static void yue2_load_redraw_plan(const std::string & json, int outro_from, Yue2
         yue2_sections.push_back(std::move(s));
     }
     fprintf(stderr, "[Ending] %zu sung sections will be checked for their own words\n", yue2_sections.size());
+    yue2_ask          = yyjson_get_bool(yyjson_obj_get(root, "ask"));
+    const char * redo = yyjson_get_str(yyjson_obj_get(root, "redo"));  // a finished song's tokens
+    if (redo && *redo) {
+        std::vector<int> codes;
+        if (pipeline_parse_tokens(redo, &codes)) {
+            for (int code : codes) yue2_redo_tokens.push_back(code + YUE2_CODEC_OFFSET);
+        }
+        yue2_redo_ending = yyjson_get_bool(yyjson_obj_get(root, "new_ending"));
+        yue2_outro_seed  = 7919 * (int64_t) yyjson_get_int(yyjson_obj_get(root, "variant"));  // another fix each time
+        fprintf(stderr, "[Ending] %s a finished song of %.1f s\n", yue2_redo_ending ? "a new outro for" : "fixing", codes.size() / 25.0);
+    }
     yyjson_doc_free(doc);
 }

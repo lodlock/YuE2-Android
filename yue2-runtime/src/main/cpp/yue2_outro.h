@@ -21,9 +21,9 @@
 //    playing (6 of 6 tries).
 // 4. A section that does not sing its own words: the model skipped a verse or sang one twice, and everything
 //    after it runs late, so the last verse is lost. When a section's time is over, the model itself rates
-//    its music under a prompt of only that section and under those of the two sung sections before it. An earlier
-//    section fits better only when the song is behind (40 songs: -0.5 or lower in the two late ones, -0.14 or
-//    higher in the others). The song is drawn again from the previous section, including an
+//    its music under a prompt of only that section and under those of the two sung sections before it and the one after it.
+//    Another section fits better only when the song is off (behind: -0.37 or lower, good takes -0.15 or higher; ahead,
+//    after a skipped verse: -0.53 or lower, good takes -0.08 or higher; two songs, over 60 takes). The song is drawn again from the previous section, including an
 //    instrumental part before it, where the skip usually happens: starting after that part worked in 0 of 6 tries,
 //    before it in 5 of 6.
 // 5. An interlude that moved: the model sings through it and rests in the section after it. The average sung score of
@@ -33,6 +33,11 @@
 // Songs run up to 4 s early or late against their score, so the outro check first finds where the last verse really starts
 // (yue2_outro_align) and expects its end as much later as in the score (7.6 to 8.1 s for 7.4 in 6 songs). A late song gets its outro
 // and its end moved by as much; cutting at the scored time destroyed the last verse of two good songs.
+//
+// What happens after a fault (yue2_song_check): either the part is drawn again at once, or (yue2_ask) the song is left as it
+// is and the fault is only reported, so the user can choose. A fix is then a job of its own that starts from the
+// finished song's tokens (yue2_redo_scan): it runs the same checks over them and draws again from the first
+// fault, or only draws a new outro.
 //
 // Do not steer the draw with the same scores (lowering "sung" tokens): tried, and the model sang in 7 of
 // 10 outros with tokens the check no longer recognised.
@@ -46,6 +51,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <vector>
 
 static const int   YUE2_OUTRO_WINDOW      = 50;    // frames averaged, 2 s
@@ -59,7 +65,7 @@ static const int   YUE2_DIP_WINDOW        = 20;    // the gap after the last lin
 static const int   YUE2_REST_SLACK        = 100;   // check 3
 static const int   YUE2_REST_TRIES        = 6;
 static const float YUE2_REST_SUNG         = 0.1f;  // singing for sure: the rest is over
-static const float YUE2_SECTION_BEHIND    = -0.3f;  // check 4, log-likelihood per token against the best earlier section
+static const float YUE2_SECTION_OFF       = -0.3f;  // check 4, log-likelihood per token against the best other section
 static const float YUE2_REST_MOVED        = 0.2f;   // check 5
 static const int   YUE2_SECTION_TRIES     = 6;
 
@@ -85,17 +91,44 @@ inline int              yue2_rest_limit  = 0;      // 0: check 3 off
 inline int              yue2_rest_from   = -1;     // where the current instrumental stretch began
 inline int              yue2_rest_tries  = 0;
 
+struct Yue2Fault {
+    const char * kind;  // outro, rest (an instrumental part runs on), section, interlude (sung through)
+    int          at;    // the music frame where it was noticed
+};
+
+inline bool                   yue2_ask = false;  // report faults, change nothing
+inline std::vector<Yue2Fault> yue2_faults;       // the first of each kind
+inline std::vector<int>       yue2_redo_tokens;  // a finished song to fix, ids with the codec offset
+inline bool                   yue2_redo_ending = false;  // draw a new outro, whatever the checks say
+inline bool                   yue2_redo_clean  = false;  // out: there was nothing to fix
+
 inline std::vector<Yue2SectionCheck> yue2_sections;
 inline size_t                        yue2_section_next  = 0;
-inline int                           yue2_section_tries = 0;
+inline int                           yue2_section_tries = 0;  // for the section below
+inline size_t                        yue2_section_wrong = 0;  // the latest section that failed
+
+inline void yue2_fault(const char * kind, const char * what, int at, int keep, int t, int tries) {
+    bool seen = false;
+    for (const Yue2Fault & f : yue2_faults) seen = seen || strcmp(f.kind, kind) == 0;
+    if (!seen) yue2_faults.push_back({ kind, at });
+    if (yue2_ask) {
+        fprintf(stderr, "[Ending] %s at %.1f s: left as it is\n", what, at / 25.0);
+    } else {
+        fprintf(stderr, "[Ending] %s at %.1f s: drawing again from %.1f s (try %d of %d)\n", what, at / 25.0, keep / 25.0, t, tries);
+    }
+}
 
 inline void yue2_outro_begin(int start, int rest_limit) {
+    yue2_ask = yue2_redo_ending = yue2_redo_clean = false;
+    yue2_faults.clear();
+    yue2_redo_tokens.clear();
     yue2_outro_prompt.clear();
     yue2_outro_rested_prompt.clear();
     yue2_outro_rested = false;
     yue2_sections.clear();
     yue2_section_next  = 0;
     yue2_section_tries = 0;
+    yue2_section_wrong = 0;
     yue2_outro_from  = 0;
     yue2_outro_short = false;
     yue2_outro_start = start;
@@ -157,8 +190,7 @@ inline int yue2_outro_check(const std::vector<int> & tokens, int codec_offset) {
             yue2_rest_from = -1;
             yue2_outro_seed += 1000003;
             yue2_outro_short = false;
-            fprintf(stderr, "[Ending] an instrumental part runs on at %.1f s: drawing again from %.1f s (try %d of %d)\n",
-                    n / 25.0, keep / 25.0, yue2_rest_tries, YUE2_REST_TRIES);
+            yue2_fault("rest", "an instrumental part runs on", n, keep, yue2_rest_tries, YUE2_REST_TRIES);
             return keep;
         }
     }
@@ -197,8 +229,7 @@ inline int yue2_outro_check(const std::vector<int> & tokens, int codec_offset) {
         const int lead = yue2_outro_short ? (t % 3 == 1 ? 100 : t % 3 == 2 ? 50 : 150) : t <= 5 ? 50 : t <= 9 ? 100 : 200;
         keep           = std::max(yue2_outro_from + 1, yue2_outro_start - lead);
     }
-    fprintf(stderr, "[Ending] singing in the instrumental outro at %.1f s: drawing again from %.1f s (try %d of %d)\n",
-            n / 25.0, keep / 25.0, t, tries);
+    yue2_fault("outro", "singing in the instrumental outro", n, keep, t, tries);
     return keep;
 }
 
@@ -293,8 +324,16 @@ inline int yue2_section_check(Qwen3LM * lm, Qw3lmKvCache * kv, int set, const st
         return -1;
     }
     if (!silent) {
-        fprintf(stderr, "[Ending] section %zu of %zu: own words %.2f, earlier words %.2f\n", k + 1, yue2_sections.size(), own, before);
-        if (own - before >= YUE2_SECTION_BEHIND) return -1;
+        float after = NAN;
+        if (k + 1 < yue2_sections.size() && yue2_sections[k + 1].words != s.words) {
+            after = yue2_section_fit(lm, kv, set, yue2_sections[k + 1].prompt, tokens, s.from, s.to, row0, rows);
+        }
+        fprintf(stderr, "[Ending] section %zu of %zu: own words %.2f, earlier words %.2f, next words %.2f\n", k + 1, yue2_sections.size(), own, before, after);
+        if (own - before >= YUE2_SECTION_OFF && !(own - after < YUE2_SECTION_OFF)) return -1;
+    }
+    if (k > yue2_section_wrong) {  // another fault later in the song: it gets its own tries
+        yue2_section_wrong = k;
+        yue2_section_tries = 0;
     }
     if (++yue2_section_tries > YUE2_SECTION_TRIES) {
         fprintf(stderr, "[Ending] the song does not follow its score in any try: it may lose words\n");
@@ -308,7 +347,90 @@ inline int yue2_section_check(Qwen3LM * lm, Qw3lmKvCache * kv, int set, const st
     yue2_rest_from = -1;
     yue2_outro_seed += 1000003;
     yue2_outro_short = false;
-    fprintf(stderr, "[Ending] the song %s at %.1f s: drawing again from %.1f s (try %d of %d)\n",
-            silent ? "sings through an interlude" : "sings an earlier section", tokens.size() / 25.0, keep / 25.0, yue2_section_tries, YUE2_SECTION_TRIES);
+    yue2_fault(silent ? "interlude" : "section", silent ? "the song sings through an interlude" : "the song sings another section",
+               (int) tokens.size(), keep, yue2_section_tries, YUE2_SECTION_TRIES);
     return keep;
+}
+
+// All checks, called after each music token. Returns how many tokens to keep when the rest must be drawn again, or -1.
+inline int yue2_song_check(Qwen3LM * lm, Qw3lmKvCache * kv, int set, const std::vector<int> & tokens, int row0, int rows) {
+    const int64_t seed   = yue2_outro_seed;
+    const int     outros = yue2_outro_tries, rests = yue2_rest_tries;
+    int           keep   = yue2_outro_check(tokens, YUE2_CODEC_OFFSET);
+    if (keep <= 0) keep = yue2_section_check(lm, kv, set, tokens, row0, rows);
+    if (keep <= 0 || !yue2_ask) return keep;
+    // Only report it. The seed goes back too, so the song is the one it would have been without the checks.
+    yue2_outro_seed  = seed;
+    yue2_outro_short = false;
+    if (yue2_outro_tries > outros) {
+        yue2_outro_start = 0;
+    } else if (yue2_rest_tries > rests) {
+        yue2_rest_limit = 0;
+    } else {
+        yue2_section_next = yue2_sections.size();
+    }
+    return -1;
+}
+
+// Puts the kept tokens in memory, all but the last one, which the caller forwards for its logits. `fed`: the song is
+// in the KV cache already.
+inline void yue2_redraw(Qwen3LM * lm, Qw3lmKvCache * kv, int set, const std::vector<int> & prefix, const std::vector<int> & tokens,
+                        bool fed, float * logits, int row0, int rows) {
+    const int keep = (int) tokens.size() - 1;
+    if (yue2_outro_short) {  // only the last sung section in memory: no earlier chorus to copy
+        std::vector<int> shorter = yue2_outro_rested ? yue2_outro_rested_prompt : yue2_outro_prompt;
+        shorter.insert(shorter.end(), tokens.begin() + yue2_outro_from, tokens.end() - 1);
+        qw3lm_kv_trim(kv, set, 0);
+        qw3lm_forward(lm, kv, shorter.data(), (int) shorter.size(), set, logits, row0, rows);
+        return;
+    }
+    if (fed) {
+        qw3lm_kv_trim(kv, set, (int) prefix.size() + keep);
+        return;
+    }
+    for (int at = 0; at < keep; at += 1024) {  // in parts: one graph would not fit the NPU
+        qw3lm_forward(lm, kv, tokens.data() + at, std::min(1024, keep - at), set, logits, row0, rows);
+    }
+}
+
+// A finished song to fix: runs the checks over its tokens without feeding them to the model, up to the first fault. Returns
+// the tokens to keep in `tokens`, or false when there is nothing to fix.
+inline bool yue2_redo_scan(Qwen3LM * lm, Qw3lmKvCache * kv, int set, std::vector<int> & tokens, int row0, int rows, int budget,
+                           bool (*cancelled)(void *), void * cancel_data) {
+    tokens.clear();
+    if (yue2_redo_ending) {
+        yue2_rest_limit   = 0;
+        yue2_section_next = yue2_sections.size();
+    }
+    int keep = -1;
+    for (int token : yue2_redo_tokens) {
+        tokens.push_back(token);
+        const int n = (int) tokens.size();
+        if (n % 100 == 0) {
+            fprintf(stderr, "[AR] Semantic %d/%d\n", n, budget);
+            if (cancelled && cancelled(cancel_data)) return false;
+        }
+        if (!yue2_redo_ending) {
+            keep = yue2_song_check(lm, kv, set, tokens, row0, rows);
+            if (keep > 0) break;
+        } else if (!yue2_outro_aligned) {
+            yue2_section_check(lm, kv, set, tokens, row0, rows);
+        }
+    }
+    if (yue2_redo_ending && yue2_outro_start > 0 && (int) tokens.size() > yue2_outro_start) {
+        yue2_outro_tries++;
+        yue2_outro_seed += 1000003;
+        yue2_outro_short = !yue2_outro_prompt.empty();
+        yue2_outro_cut   = yue2_outro_gap(tokens, YUE2_CODEC_OFFSET);
+        yue2_outro_quiet = yue2_outro_cut;
+        keep             = std::max(yue2_outro_from + 1, yue2_outro_cut);
+        fprintf(stderr, "[Ending] a new outro from %.1f s\n", keep / 25.0);
+    }
+    if (keep <= 0 || keep >= budget) {
+        yue2_redo_clean = true;
+        fprintf(stderr, "[Ending] nothing to fix\n");
+        return false;
+    }
+    tokens.resize(keep);
+    return true;
 }

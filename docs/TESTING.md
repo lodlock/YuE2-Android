@@ -116,6 +116,17 @@ means an interlude went on too long and the song was drawn again from just befor
 earlier section ... drawing again` means a verse was skipped; `the song sings through an interlude` means the interlude came a section late.
 `the last sung section starts at ... outro moved by ...` shows how late the song runs: it may end that much after its score. Note how long the pause at each `section` line is.
 
+## What to test (fixes and lyrics)
+
+1. Section 4: **If it sings in the outro, or skips or repeats a section** set to *Tell me, and let me choose*. Make a song with your own ABC.
+   It should finish without drawing again; the log says `left as it is` for each fault, and the song lists them in section 5.
+2. Section 5: **Fix / new ending**, then **Fix**. The log has `fixing a finished song`, the section checks, then `drawing again from`.
+   Note how long it takes before the music tokens start. Both songs should be in the list, the new one titled `Fixed:`.
+3. The same button, **New ending**, twice: two different outros after the same last line. Listen to the joins.
+4. **Fix** on a song with no faults: "nothing to fix", and no new song in the list.
+5. The same on a song made in *full* mode with an empty ABC box.
+6. **Lyrics** on a song: Copy, Share and Use in section 2.
+
 ## What to test (scores)
 
 1. Section 5: **Score** on a song shows its ABC. **Copy**, **Share** and **Use in section 2** should work. Also make a short

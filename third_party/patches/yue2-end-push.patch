@@ -16,15 +16,26 @@ Applied by yue2-runtime/src/main/cpp/CMakeLists.txt to a copy of src/ in the bui
  
  #include "qwen3-lm.h"
  #include "sampling.h"
-@@ -142,6 +143,7 @@
+@@ -142,6 +143,18 @@
      std::vector<float>         mixed(guided ? (size_t) rows : 0);
      std::vector<Yue2Candidate> candidates;
      int                        step = 0;
-+    bool                       short_memory = false;  // YuE2-Android patch
++    bool                       short_memory = false;  // YuE2-Android patch, and the next block
++    if (phase == YUE2_PHASE_SEMANTIC && B == 1 && !guided && !yue2_redo_tokens.empty()) {
++        std::vector<int> & kept = (*out)[0].tokens;
++        if (!yue2_redo_scan(lm, kv, 0, kept, row0, rows, s.max_tokens, cancelled, cancel_data)) {
++            if (error) *error = yue2_redo_clean ? "nothing to fix" : "cancelled";
++            return false;
++        }
++        yue2_redraw(lm, kv, 0, prefixes[0], kept, false, batched.data(), row0, rows);
++        qw3lm_forward_batch(lm, kv, &kept.back(), kv_sets.data(), 1, batched.data(), row0, rows);
++        short_memory = yue2_outro_short;
++        step         = (int) kept.size();
++    }
      for (;; step++) {
          if (cancelled && cancelled(cancel_data)) {
              fprintf(stderr, "[AR] Cancelled at step %d\n", step);
-@@ -160,8 +162,13 @@
+@@ -160,8 +173,13 @@
                      }
                      logits = mixed.data();
                  }
@@ -39,34 +50,25 @@ Applied by yue2-runtime/src/main/cpp/CMakeLists.txt to a copy of src/ in the bui
                  tokens[i] = token;
                  if (token == end) {
                      g.truncated = false;
-@@ -172,6 +179,26 @@
+@@ -172,6 +190,17 @@
                      if ((int) g.tokens.size() >= s.max_tokens) {
                          owed[i] = 2;
                      }
-+                    // YuE2-Android patch: singing in an instrumental outro, go back and draw again
++                    // YuE2-Android patch: singing in an instrumental outro and such, go back and draw again
 +                    const bool checked = phase == YUE2_PHASE_SEMANTIC && B == 1 && !guided;
-+                    int        keep    = checked ? yue2_outro_check(g.tokens, YUE2_CODEC_OFFSET) : -1;
-+                    if (checked && keep <= 0) keep = yue2_section_check(lm, kv, i, g.tokens, row0, rows);
++                    const int  keep    = checked ? yue2_song_check(lm, kv, i, g.tokens, row0, rows) : -1;
 +                    if (keep > 0) {
 +                        g.tokens.resize(keep);
 +                        owed[i]   = -1;
 +                        tokens[i] = g.tokens.back();
 +                        step      = keep - 1;  // forward the last kept token again for its logits
-+                        if (!yue2_outro_short) {
-+                            qw3lm_kv_trim(kv, i, (int) prefixes[i].size() + keep - 1);
-+                        } else {  // only the last sung section in memory: no earlier chorus to copy
-+                            std::vector<int> shorter = yue2_outro_rested ? yue2_outro_rested_prompt : yue2_outro_prompt;
-+                            shorter.insert(shorter.end(), g.tokens.begin() + yue2_outro_from, g.tokens.end() - 1);
-+                            qw3lm_kv_trim(kv, i, 0);
-+                            qw3lm_forward(lm, kv, shorter.data(), (int) shorter.size(), i,
-+                                          batched.data() + (size_t) i * rows, row0, rows);
-+                            short_memory = true;
-+                        }
++                        yue2_redraw(lm, kv, i, prefixes[i], g.tokens, true, batched.data() + (size_t) i * rows, row0, rows);
++                        short_memory = short_memory || yue2_outro_short;
 +                    }
                  }
              } else {
                  tokens[i] = end;
-@@ -195,6 +222,24 @@
+@@ -195,6 +224,24 @@
          }
      }
  

@@ -16,7 +16,13 @@ import android.widget.ProgressBar
 import android.widget.Spinner
 import android.widget.TextView
 import androidx.core.content.FileProvider
+import com.postcog.yue2.core.abc.AbcException
+import com.postcog.yue2.core.abc.NativeAbc
 import com.postcog.yue2.core.engine.ComputeDevice
+import com.postcog.yue2.core.engine.EndingPlan
+import com.postcog.yue2.core.engine.FaultMode
+import com.postcog.yue2.core.engine.SongFault
+import com.postcog.yue2.core.engine.SongFix
 import com.postcog.yue2.core.engine.NpuMemoryCheck
 import com.postcog.yue2.core.engine.NpuPowerMode
 import com.postcog.yue2.core.engine.NpuSessions
@@ -39,6 +45,7 @@ class EngineSections(
     private val songInput: () -> SongInput,
     private val loadSong: (SongRequest) -> Unit,
     private val loadScore: (String) -> Unit,
+    private val loadLyrics: (String) -> Unit,
 ) {
     /** What section 2 holds; seed is null when it is not a whole number. */
     data class SongInput(val style: String, val lyrics: String, val cot: com.postcog.yue2.core.protocol.Cot, val seed: Long?, val abc: String)
@@ -59,6 +66,7 @@ class EngineSections(
     private lateinit var powerSpinner: Spinner
     private lateinit var sessionsSpinner: Spinner
     private lateinit var endBox: android.widget.CheckBox
+    private lateinit var faultSpinner: Spinner
     private lateinit var estimateOut: TextView
     private lateinit var progress: ProgressBar
     private lateinit var genOut: TextView
@@ -157,6 +165,11 @@ class EngineSections(
             text = "End the song with the score"
             isChecked = prefs.getBoolean("end_with_score", true)
         }.also { col.addView(it) }
+        faultSpinner = Spinner(a).apply {
+            adapter = ArrayAdapter(a, android.R.layout.simple_spinner_dropdown_item, FaultMode.entries.map { it.label })
+            setSelection(FaultMode.fromWire(prefs.getString("faults", null)).ordinal)
+        }
+        col.addView(labelled("If it sings in the outro, or skips or repeats a section", faultSpinner))
         col.addView(a.note("For a song with your own ABC: after the last sung note, helps the model finish instead of going " +
             "back to an earlier chorus. Needs a duration longer than the score; “Use score length” sets one."))
         col.addView(a.row(
@@ -178,8 +191,9 @@ class EngineSections(
 
         col.addView(a.heading("5. My songs"))
         col.addView(a.note("Every finished song is kept here until you delete it. “Use as base” loads its style, lyrics, " +
-            "score and seed back into section 2. “Score” shows the ABC it was sung from, yours or the one the model wrote; " +
-            "for a song made without a score it offers to write one down from the audio. Uninstalling the app removes these songs; “Save to Music” makes a copy that stays."))
+            "score and seed back into section 2. “Lyrics” shows the words it was given and “Score” the ABC it was sung from, yours or the one the model wrote; " +
+            "for a song made without a score it offers to write one down from the audio. “Fix / new ending” makes another version of a song that has a score and " +
+            "keeps this one. Uninstalling the app removes these songs; “Save to Music” makes a copy that stays."))
         libraryCol = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }.also { col.addView(it) }
     }
 
@@ -191,6 +205,7 @@ class EngineSections(
             .putString("duration", durationIn.text.toString())
             .putString("steps", stepsIn.text.toString())
             .putBoolean("end_with_score", endBox.isChecked)
+            .putString("faults", faults().wire)
             .putString("format", FORMATS[formatSpinner.selectedItemPosition])
             .putInt("threads", THREADS[threadsSpinner.selectedItemPosition])
             .putString("device", device().wire)
@@ -212,6 +227,8 @@ class EngineSections(
     private fun powerMode() = NpuPowerMode.entries[powerSpinner.selectedItemPosition]
 
     private fun sessions() = NpuSessions.entries[sessionsSpinner.selectedItemPosition]
+
+    private fun faults() = FaultMode.entries[faultSpinner.selectedItemPosition]
 
     private fun backbone() = ModelManifest.BACKBONES[backboneSpinner.selectedItemPosition]
 
@@ -250,9 +267,11 @@ class EngineSections(
                     (if (r.truncated) "\nThe length cap came before the model ended the song" +
                         (if (r.fadedSeconds > 0) "; the last ${"%.0f".format(r.fadedSeconds)} s fade out." else ".") +
                         " A longer duration lets it reach its own ending." else "\nThe model ended the song itself.") +
+                    faultText(r.faults, r.faultsFixed) +
                     (if (r.scoreGenerated) "\nThe model wrote its own score: tap “Show score” to see, copy or reuse it." else "") +
                     (if (r.timingSummary.isNotEmpty()) "\n\n" + r.timingSummary else "")
             }
+            g.result?.stage == "nothing_to_fix" -> "✅ The checks found nothing to fix. No new song was made. “Fix / new ending” can still draw a new ending."
             else -> "❌ Failed at ${g.result?.stage}: ${g.result?.error}"
         }
         linesOut.text = g?.lines?.joinToString("\n").orEmpty()
@@ -278,7 +297,8 @@ class EngineSections(
                 s.info?.backbone?.removePrefix("YuE2-3B-")?.removeSuffix(".gguf"),
                 s.info?.let { if (it.endedItself) "ended itself" else "cut at the length cap" })
             libraryCol.addView(TextView(a).apply {
-                text = listOfNotNull(date, s.info?.title).joinToString(" · ") + "\n" + details.joinToString(" · ")
+                text = listOfNotNull(date, s.info?.title).joinToString(" · ") + "\n" + details.joinToString(" · ") +
+                    faultText(s.info?.faults.orEmpty(), s.info?.faultsFixed == true)
                 setPadding(0, a.dp(10), 0, 0)
             })
             libraryCol.addView(a.row(
@@ -288,9 +308,11 @@ class EngineSections(
                     val score = s.score
                     if (score != null) showScore(score) else offerTranscription(s.audio)
                 },
+                a.button("Lyrics") { showLyrics(s.id) },
                 a.button("Save to Music") { saveToMusic(s) },
                 a.button("Share") { share(s.audio) },
                 a.button("Delete") { confirmDeleteSong(s.id, date) },
+                *(if (s.score != null && s.info?.speedTest != true) arrayOf(a.button("Fix / new ending") { offerFix(s) }) else emptyArray()),
             ))
         }
         if (songs.size > LIBRARY_FIRST) libraryCol.addView(a.button(
@@ -306,29 +328,88 @@ class EngineSections(
             return
         }
         diag.info("score.show", "score shown", mapOf("abc_chars" to abc.length))
-        val text = a.output().apply { this.text = abc; setHorizontallyScrolling(true) }
+        showText("Score (ABC)", abc, wrap = false, onShare = { share(file) }) {
+            loadScore(abc)
+            a.toast("Score loaded into section 2. Style and lyrics are unchanged.")
+        }
+    }
+
+    /** The words a song was asked to sing, which the model mostly follows. */
+    private fun showLyrics(id: String) {
+        val lyrics = jobs.library.base(id)?.request?.lyrics ?: return a.toast("This song's inputs were not stored.")
+        if (lyrics.isBlank()) return a.toast("This song was made without lyrics.")
+        diag.info("lyrics.show", "lyrics shown", mapOf("lyrics_chars" to lyrics.length))
+        showText("Lyrics", lyrics, wrap = true, onShare = {
+            a.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, lyrics)
+            }, "Lyrics"))
+        }) {
+            loadLyrics(lyrics)
+            a.toast("Lyrics loaded into section 2. Style and score are unchanged.")
+        }
+    }
+
+    private fun showText(title: String, body: String, wrap: Boolean, onShare: () -> Unit, onUse: () -> Unit) {
+        val text = a.output().apply { text = body; setHorizontallyScrolling(!wrap) }
         val buttons = a.row(
             a.button("Copy") {
                 a.getSystemService(android.content.ClipboardManager::class.java)
-                    .setPrimaryClip(android.content.ClipData.newPlainText("ABC score", abc))
-                a.toast("Score copied")
+                    .setPrimaryClip(android.content.ClipData.newPlainText(title, body))
+                a.toast("$title copied")
             },
-            a.button("Share") { share(file) },
+            a.button("Share") { onShare() },
         )
         android.app.AlertDialog.Builder(a)
-            .setTitle("Score (ABC)")
+            .setTitle(title)
             .setView(LinearLayout(a).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(a.dp(16), a.dp(8), a.dp(16), 0)
                 addView(buttons)
                 addView(android.widget.ScrollView(a).apply { addView(text) })
             })
-            .setPositiveButton("Use in section 2") { _, _ ->
-                loadScore(abc)
-                a.toast("Score loaded into section 2. Style and lyrics are unchanged.")
-            }
+            .setPositiveButton("Use in section 2") { _, _ -> onUse() }
             .setNegativeButton("Close", null)
             .show()
+    }
+
+    // ---- New versions ----------------------------------------------------------------------
+
+    private fun faultText(faults: List<SongFault>, fixed: Boolean) =
+        faults.joinToString("") { (if (fixed) "\n🔧 Fixed: " else "\n⚠️ ") + it.describe() } +
+            (if (faults.isNotEmpty() && !fixed) "\n“Fix / new ending” makes a corrected version and keeps this one." else "")
+
+    private fun offerFix(s: com.postcog.yue2.runtime.library.SongLibrary.SavedSong) {
+        val base = jobs.library.base(s.id)
+        if (base == null || base.tokens.isBlank()) return a.toast("This song's music was not stored, so it cannot be changed.")
+        android.app.AlertDialog.Builder(a)
+            .setTitle("Make a new version")
+            .setMessage("“Fix” checks the song against its score and makes it again from the first part that went wrong. “New ending” " +
+                "keeps the song up to its last sung line and plays another outro. The new version is a song of its own; this one stays.")
+            .setPositiveButton("Fix") { _, _ -> startFix(s, base, false) }
+            .setNeutralButton("New ending") { _, _ -> startFix(s, base, true) }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun startFix(s: com.postcog.yue2.runtime.library.SongLibrary.SavedSong, base: com.postcog.yue2.runtime.library.SongLibrary.Base, newEnding: Boolean) {
+        val score = try { NativeAbc.parse(base.request.abc.orEmpty()) } catch (_: AbcException) { null }
+            ?: return a.toast("This song's score cannot be read, so there is nothing to check it against.")
+        val current = options() ?: return
+        // As the song was made, with room for an ending; its device settings are today's
+        val duration = maxOf(base.durationSeconds ?: 0.0, SongPreflight.lengthCapForScore(score.nominalSeconds.toDouble()).toDouble())
+        val opt = current.copy(durationSeconds = duration, steps = s.info?.steps?.takeIf { it > 0 } ?: current.steps, endWithScore = true)
+        val plan = EndingPlan.of(base.request, opt)
+        if (newEnding && (plan == null || plan.outroStartFrame == 0)) return a.toast("This song's score has no instrumental outro to play again.")
+        val model = ModelManifest.BACKBONES.firstOrNull { it.fileName == s.info?.backbone } ?: backbone()
+        askNotifications()
+        val err = jobs.generate(base.request, opt, model, ModelManifest.VAE_F32,
+            fix = SongFix(base.tokens, newEnding, (System.currentTimeMillis() / 1000 % 100_000).toInt()), versionOf = s.id)
+        diag.info("library.fix", if (err == null) "new version started" else "not started",
+            mapOf("id" to s.id, "new_ending" to newEnding, "known_faults" to (s.info?.faults?.size ?: 0), "reason" to err))
+        a.toast(if (err != null) "Not started: $err" else "Started. Progress appears in section 4.")
+        if (err == null) a.player.stop()
+        render()
     }
 
     private fun offerTranscription(audio: File) {
@@ -424,6 +505,7 @@ class EngineSections(
             powerMode = powerMode(),
             npuSessions = sessions(),
             endWithScore = endBox.isChecked,
+            faults = faults(),
         )
     } catch (e: Exception) {
         genOut.text = "❌ Duration must be 1–600 seconds and steps 1–200."

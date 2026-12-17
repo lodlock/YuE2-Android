@@ -180,7 +180,7 @@ class MainActivity : Activity() {
 
         engine = EngineSections(this, {
             EngineSections.SongInput(styleIn.text.toString(), lyricsIn.text.toString(), currentCot(), currentSeed(), abcIn.text.toString())
-        }, ::loadRequest, ::loadScore)
+        }, ::loadRequest, ::loadScore, ::loadLyrics)
         engine.build(col)
 
         col.addView(heading("6. Diagnostics"))
@@ -354,6 +354,11 @@ class MainActivity : Activity() {
         abcIn.setText(abc)
         cotSpinner.setSelection(Cot.FULL.ordinal)
         songOut.text = "Score loaded. Tap “Check song”."
+    }
+
+    private fun loadLyrics(lyrics: String) {
+        lyricsIn.setText(lyrics)
+        songOut.text = "Lyrics loaded. Tap “Check song”."
     }
 
     private fun pickRecording() {

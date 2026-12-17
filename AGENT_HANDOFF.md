@@ -114,8 +114,8 @@ heard the 165.2 s song: instrumental outro, then the chorus came back at 2:42 an
     note); seed 26 loses the whole last verse, as measured.
   - **Open:** seed 26 repeats a section before the interlude, runs one section late and loses its last lines. A take that
     sings the wrong section cannot be seen by a sung/instrumental check. About 1 in 40.
-  - **Not covered:** a song whose score the model writes itself has no `EndingPlan` (the app does not know the score when the
-    job starts), so none of these checks run for it.
+  - **Not covered while it is being made:** a song whose score the model writes itself has no `EndingPlan` (the app does not know
+    the score when the job starts). "Fix / new ending" covers it afterwards (fifth round).
 - **Third round: extra line and lost verse (GPU only; heard by the owner).**
   - Extra line (seeds 1, 9, 18, 28): the lyrics ended up to 4 s before the score's last note and the model filled the
     notes left over. Nothing may be sung after the cut now, and retries start up to 3 s earlier with a prompt whose
@@ -161,6 +161,29 @@ heard the 165.2 s song: instrumental outro, then the chorus came back at 2:42 an
     each, all 113 LM matmuls on HTP0. 492, 488 and 488 s in total; all lyrics and a clean outro by the recogniser in
     all three. The third sang in its outro: one redraw was enough, and putting 7,736 tokens back took 3.5 s.
     Thermal moderate at worst (39.7 °C, third song in a row, charging). A section or interlude redraw has not happened on the phone yet.
+- **Fifth round: fixes as a choice, and lyrics (owner's ideas; 98 tests pass, built locally, GPU only: the screens and the NPU
+  path have not been run on a phone).**
+  - Setting "If it sings in the outro, or skips or repeats a section" (`FaultMode`): **ask** (the default) finishes the song as it is
+    and reports the faults; **auto** draws again while making it, as before. The faults are in the result, in `info.json`, and under the song in
+    My songs.
+  - **Fix / new ending** on every saved song with a score (`SongFix`, `EngineSections.startFix`): a new job that starts
+    from the saved music tokens, runs the checks over them without generating, and draws again from the first fault
+    (`yue2_redo_scan`), or keeps the song up to its last line and draws a new outro. The result is a song of its own
+    (`versionOf`), so the owner keeps either or both. Each request uses another seed. A clean song ends at stage `nothing_to_fix`.
+  - This also covers songs whose score the model wrote: the saved score is used. 4 such songs on GPU: three were cut at 200 s
+    with singing or a long rest; all three were fixed and end with their score (204 to 225 s); one had nothing to fix.
+  - New fault found by the fixes: a redraw skipped a verse, so the song ran one section ahead. The section check now also
+    compares with the next section: -0.53 or lower ahead, -0.08 or higher in good takes (same -0.3 limit). Each faulty
+    section has its own 6 tries. 15 of 15 fixes (seeds 26, 49, 62; five versions each) then sing every verse. One more pass per section.
+  - **Owner's listening (2026-12-16):** seed 26 fixed: vocals right, the tempo changes just before the last verse but it works.
+    Seed 60: the original's humming outro, the fix and the new ending are all different and worth choosing between. Seed 65
+    (no fault): the new ending stops on a note instead of fading, a matter of taste, so it is worth offering. Model-written
+    score: the original stops abruptly, the fixed one ends at a better point.
+  - **Lyrics** button in My songs: the words the song was given, with copy, share and use in section 2. They are not
+    transcribed from the audio: words the model makes up itself are not shown. That needs a speech recogniser (idea:
+    whisper.cpp, MIT, as an optional download like the transcriber).
+  - Second song's sudden change at 2:44: no fault of the redraw. All takes drop the drums about two bars before the
+    score's end, also with busier bars written there: the model winds down by itself.
 - **Other YuE2 apps (read for ideas, no code taken):** YuE2 Studio has nothing for a singing outro beyond its tags. YuE2-ComfyUI
   (Apache-2.0) measured that one empty bar at the end of a score cuts singing past it from 5 of 18 to 7 of 64 songs,
   and redraws single sections with the model choosing the join: useful for section regeneration. The "min tokens"
@@ -214,8 +237,7 @@ only then ends properly. The owner listened to the 190 s song: it sounds good, b
 - Open: nobody has heard it yet, and only one song was tested.
 
 **Next actions, in order**
-1. Find why the second song's music changes near the end. Offer a redraw as a choice that keeps the original too (owner's
-   idea), and show a song's lyrics next to its score (owner's request). Then: a check for a sung section
+1. On the phone: install the local build, then try Lyrics, a song in ask mode, Fix, and New ending (`docs/TESTING.md`). Then: a check for a sung section
    that is only played (above), tried on at least both songs.
 2. Keep what a cancelled song had already produced, if it can be rendered.
 3. Y-26 (one and two sessions give different audio), Y-27 (pre-flight under-counts Q5_K_M), Y-22
