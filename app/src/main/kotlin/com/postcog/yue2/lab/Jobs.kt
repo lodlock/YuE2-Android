@@ -8,6 +8,7 @@ import android.provider.OpenableColumns
 import com.postcog.yue2.core.diag.Diagnostics
 import com.postcog.yue2.core.engine.EngineOptions
 import com.postcog.yue2.core.engine.EngineProgress
+import com.postcog.yue2.core.engine.HeatMode
 import com.postcog.yue2.core.engine.SongFix
 import com.postcog.yue2.core.models.ModelAsset
 import com.postcog.yue2.core.models.ModelManifest
@@ -46,6 +47,10 @@ class Jobs(private val app: LabApp, private val diag: Diagnostics) {
         val transcription: Boolean = false,
         /** What the engine last said about resting because of heat, or null at full speed. */
         val heat: String? = null,
+        /** A song that can be paused: not a speed test or a transcription. */
+        val pausable: Boolean = false,
+        /** The user asked for a pause; with a result, whether the song is paused now. */
+        val paused: Boolean = false,
     )
 
     @Volatile var transfer: Transfer? = null
@@ -123,15 +128,20 @@ class Jobs(private val app: LabApp, private val diag: Diagnostics) {
     // ---- Generation ------------------------------------------------------------------------
 
     fun generate(request: SongRequest, options: EngineOptions, backbone: ModelAsset, vae: ModelAsset, speedTest: Boolean = false,
-                 fix: SongFix? = null, versionOf: String? = null): String? {
+                 fix: SongFix? = null, versionOf: String? = null, resume: String? = null): String? {
         if (generationRunning) return "a song is already being generated"
         if (transferRunning) return "wait for the model transfer to finish"
         if (!installer.installed(backbone)) return "${backbone.fileName} is not installed and verified"
         if (!installer.installed(vae)) return "${vae.fileName} is not installed and verified"
-        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+        val stamp = resume ?: SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+        if (!speedTest) try {
+            library.openJob(stamp, SongLibrary.Job(request, options, backbone.id, fix, versionOf))
+        } catch (e: Exception) {
+            return "the song's folder cannot be written (${e.javaClass.simpleName})"
+        }
         val outBase = File(File(outputs, stamp), "song")
         val started = SystemClock.elapsedRealtime()
-        generation = Generation("starting", null, started, emptyList())
+        generation = Generation("starting", null, started, emptyList(), pausable = !speedTest)
         KeepAliveService.start(app, this)
         changed()
         engine.generate(request, options, installer.file(backbone), installer.file(vae), outBase, object : EngineListener {
@@ -149,14 +159,17 @@ class Jobs(private val app: LabApp, private val diag: Diagnostics) {
             }
 
             override fun onFinished(result: EngineResult) {
-                generation = generation?.copy(stage = if (result.ok) "done" else "failed", result = result)
+                val paused = generation?.paused == true && result.stage == "cancelled"
+                generation = generation?.copy(stage = if (result.ok) "done" else "failed", result = result, paused = paused)
                 try {
                     if (result.ok) library.record(stamp, SongLibrary.Info(
                         title = if (speedTest) "Speed test" else (if (fix == null) "" else if (fix.newEnding) "New ending: " else "Fixed: ") + request.style.trim().take(48), seconds = result.seconds,
                         backbone = backbone.fileName, device = result.device.orEmpty(), steps = options.steps,
                         endedItself = !result.truncated, speedTest = speedTest,
                         faults = result.faults, faultsFixed = result.faultsFixed, versionOf = versionOf,
-                    )) else library.discardIfEmpty(stamp)
+                    ))
+                    // Anything else that stopped with a checkpoint stays as an unfinished song
+                    if (result.ok || speedTest || result.stage == "nothing_to_fix" || !(paused || library.hasCheckpoint(stamp))) library.closeJob(stamp)
                 } catch (e: Exception) {
                     diag.warn("library.record", "could not write the song's details", mapOf("id" to stamp, "error" to e.javaClass.simpleName))
                 }
@@ -170,6 +183,16 @@ class Jobs(private val app: LabApp, private val diag: Diagnostics) {
         return null
     }
 
+    /** Goes on with an unfinished song from its last checkpoint, under today's [heat] setting. */
+    fun resume(id: String, heat: HeatMode): String? {
+        val song = library.unfinished().firstOrNull { it.id == id } ?: return "this song can no longer be continued"
+        val model = ModelManifest.BACKBONES.firstOrNull { it.id == song.job.backbone } ?: return "its model is unknown"
+        diag.info("library.resume", "continuing an unfinished song", mapOf("id" to id, "music_s" to song.musicSeconds,
+            "music_done" to song.musicDone, "sound_steps" to song.soundSteps))
+        return generate(song.job.request, song.job.options.copy(heat = heat), model, ModelManifest.VAE_F32,
+            fix = song.job.fix, versionOf = song.job.versionOf, resume = id)
+    }
+
     /** Puts what the song was made from into its audio file ([SongLibrary.embed]); takes a moment for a large file. */
     fun embedRecipe(id: String) {
         try {
@@ -177,6 +200,18 @@ class Jobs(private val app: LabApp, private val diag: Diagnostics) {
         } catch (e: Exception) {
             diag.warn("library.tags", "could not write the song's inputs into its file", mapOf("id" to id, "error" to e.javaClass.simpleName))
         }
+    }
+
+    /**
+     * Stops the song after the step it is in and frees its memory and the NPU; [resume] goes on with it. In its
+     * last moments, when no step is left to stop at, the song finishes instead.
+     */
+    fun pauseGeneration() {
+        val g = generation?.takeIf { it.pausable && !it.paused && engine.running } ?: return
+        generation = g.copy(paused = true)
+        diag.info("engine.pause", "pause requested", mapOf("stage" to g.stage))
+        engine.cancel()
+        changed()
     }
 
     fun cancelGeneration() {
@@ -249,7 +284,7 @@ class Jobs(private val app: LabApp, private val diag: Diagnostics) {
     /** One line for the keep-alive notification. */
     fun statusLine(): String = when {
         generationRunning -> generation?.let { g ->
-            (if (g.transcription) "Score from a recording: " else "Generating: ") + g.stage + (g.fraction?.let { " ${(it * 100).toInt()}%" } ?: "")
+            if (g.paused) "Pausing" else (if (g.transcription) "Score from a recording: " else "Generating: ") + g.stage + (g.fraction?.let { " ${(it * 100).toInt()}%" } ?: "")
         } ?: "Generating"
         transferRunning -> transfer?.let { t ->
             t.label + if (t.total > 0) " ${t.done * 100 / t.total}%" else ""

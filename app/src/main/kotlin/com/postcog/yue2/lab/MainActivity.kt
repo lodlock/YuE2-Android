@@ -81,6 +81,11 @@ class MainActivity : Activity() {
         engine.onResume()
     }
 
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        if (::engine.isInitialized) engine.onTouch()
+    }
+
     override fun onPause() {
         super.onPause()
         saveInputs()

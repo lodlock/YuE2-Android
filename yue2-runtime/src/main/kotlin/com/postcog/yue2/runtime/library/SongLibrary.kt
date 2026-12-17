@@ -1,18 +1,31 @@
 package com.postcog.yue2.runtime.library
 
+import com.postcog.yue2.core.engine.ComputeDevice
+import com.postcog.yue2.core.engine.EngineOptions
+import com.postcog.yue2.core.engine.FaultMode
+import com.postcog.yue2.core.engine.HeatMode
+import com.postcog.yue2.core.engine.NpuPowerMode
+import com.postcog.yue2.core.engine.NpuSessions
 import com.postcog.yue2.core.engine.SongFault
+import com.postcog.yue2.core.engine.SongFix
 import com.postcog.yue2.core.protocol.Cot
 import com.postcog.yue2.core.protocol.SongRequest
 import com.postcog.yue2.core.song.AudioTags
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 /**
  * The songs the engine has finished, one folder each under the app's outputs folder:
  * `song.<mp3|wav|flac>`, `song.abc` (the score), `song.json` (yue2.cpp's replay request: style,
  * lyrics, score, seeds and the music tokens) and `info.json` (written by [record]). Songs made
  * before info.json existed are listed too. The folder is the record; there is no separate index.
+ *
+ * While a song is being made its folder holds `job.json` (everything needed to start the job again) and the
+ * engine's checkpoints (`song.*.ckpt`, see yue2_checkpoint.h). A folder that still has them afterwards is an
+ * unfinished song ([unfinished]): starting the same job with the same folder goes on from the last checkpoint.
  */
 public class SongLibrary(private val root: File) {
     /** Job settings that the replay request does not hold. */
@@ -36,6 +49,79 @@ public class SongLibrary(private val root: File) {
     /** What "use as base" loads back into the song and generate sections. */
     public data class Base(val request: SongRequest, val durationSeconds: Double?, val tokens: String = "")
 
+    /** Everything a job was started with. */
+    public data class Job(val request: SongRequest, val options: EngineOptions, val backbone: String, val fix: SongFix?, val versionOf: String?)
+
+    /** How far an unfinished song got: [musicSeconds] of music written, [soundSteps] flow steps done. */
+    public data class UnfinishedSong(val id: String, val job: Job, val musicSeconds: Double, val musicDone: Boolean, val soundSteps: Int)
+
+    public fun openJob(id: String, job: Job) {
+        val dir = folder(id).apply { mkdirs() }
+        val o = job.options
+        val json = JSONObject()
+            .put("style", job.request.style).put("lyrics", job.request.lyrics).put("cot", job.request.cot.wire)
+            .put("seed", job.request.seed).putOpt("abc", job.request.abc).putOpt("cfg_scale", job.request.cfgScale)
+            .put("duration", o.durationSeconds).put("steps", o.steps).put("format", o.outputFormat).put("threads", o.cpuThreads)
+            .put("device", o.device.wire).put("power_mode", o.powerMode.wire).put("npu_sessions", o.npuSessions.wire)
+            .put("end_with_score", o.endWithScore).put("faults", o.faults.wire).put("heat", o.heat.wire)
+            .put("backbone", job.backbone).putOpt("version_of", job.versionOf)
+        job.fix?.let { json.put("fix", JSONObject().put("tokens", it.tokens).put("new_ending", it.newEnding).put("variant", it.variant)) }
+        val temp = dir.resolve("$JOB.tmp")
+        temp.writeText(json.toString())
+        check(temp.renameTo(dir.resolve(JOB))) { "cannot write the job file" }
+    }
+
+    /** The job is over for good: removes its job file and checkpoints, and the folder if nothing else is in it. */
+    public fun closeJob(id: String) {
+        val dir = folder(id)
+        dir.listFiles { f -> f.name.startsWith(JOB) || f.name.contains(".ckpt") }.orEmpty().forEach { it.delete() }
+        if (dir.isDirectory && dir.list().isNullOrEmpty()) dir.delete()
+    }
+
+    /** Whether the engine has saved anything of this job that it could go on from. */
+    public fun hasCheckpoint(id: String): Boolean =
+        folder(id).let { d -> d.resolve(JOB).isFile && CHECKPOINTS.any { d.resolve("song.$it.ckpt").isFile } }
+
+    /** Songs whose job was paused, cancelled, failed, or lost its process, newest first. Before the first checkpoint nothing is made yet. */
+    public fun unfinished(): List<UnfinishedSong> = root.listFiles { f -> f.isDirectory && ID.matches(f.name) }.orEmpty()
+        .sortedByDescending { it.name }
+        .mapNotNull { dir ->
+            val job = readJob(dir) ?: return@mapNotNull null
+            val music = dir.resolve("song.music.ckpt")
+            val head = checkpointHead(music)
+            UnfinishedSong(dir.name, job, (head?.second ?: 0L) / 4 / 25.0, head != null && head.first != 0L,
+                checkpointHead(dir.resolve("song.sound.ckpt"))?.first?.toInt() ?: 0)
+        }
+
+    /** The first header value and the data size of a checkpoint (yue2_checkpoint_write), or null. */
+    private fun checkpointHead(file: File): Pair<Long, Long>? = try {
+        val bytes = ByteArray(36)
+        file.inputStream().use { s -> var n = 0; while (n < 36) { val r = s.read(bytes, n, 36 - n); require(r > 0); n += r } }
+        val b = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN) // magic 4, key 8, header count 8, data bytes 8, header
+        require(b.getInt(0) == 0x314b4359)
+        b.getLong(28) to b.getLong(20)
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun readJob(dir: File): Job? = try {
+        val o = JSONObject(dir.resolve(JOB).readText())
+        val cot = Cot.entries.first { it.wire == o.getString("cot") }
+        Job(
+            SongRequest(o.getString("style"), o.getString("lyrics"), cot, o.getLong("seed"),
+                if (o.has("abc")) o.getString("abc") else null, if (o.has("cfg_scale")) o.getDouble("cfg_scale") else null),
+            EngineOptions(o.getDouble("duration"), o.getInt("steps"), o.getString("format"), o.getInt("threads"),
+                ComputeDevice.fromWire(o.getString("device")), NpuPowerMode.fromWire(o.getString("power_mode")),
+                NpuSessions.fromWire(o.getString("npu_sessions")), o.getBoolean("end_with_score"),
+                FaultMode.fromWire(o.getString("faults")), HeatMode.fromWire(o.getString("heat"))),
+            o.getString("backbone"),
+            o.optJSONObject("fix")?.let { SongFix(it.getString("tokens"), it.getBoolean("new_ending"), it.getInt("variant")) },
+            o.optString("version_of", "").ifEmpty { null },
+        )
+    } catch (_: Exception) {
+        null
+    }
+
     public fun record(id: String, info: Info) {
         folder(id).resolve(INFO).writeText(
             JSONObject().put("title", info.title).put("seconds", info.seconds).put("backbone", info.backbone)
@@ -46,9 +132,10 @@ public class SongLibrary(private val root: File) {
         )
     }
 
-    /** Every folder that holds audio, newest first (folder names are timestamps). */
+    /** Every folder that holds audio and no unfinished job, newest first (folder names are timestamps). */
     public fun list(): List<SavedSong> = root.listFiles { f -> f.isDirectory && ID.matches(f.name) }.orEmpty()
         .sortedByDescending { it.name }
+        .filterNot { it.resolve(JOB).isFile } // audio half written
         .mapNotNull { dir ->
             val audio = AUDIO.map { dir.resolve("song.$it") }.firstOrNull { it.isFile && it.length() > 0 } ?: return@mapNotNull null
             val info = readInfo(dir)
@@ -101,12 +188,6 @@ public class SongLibrary(private val root: File) {
     /** Removes a song and everything stored with it. */
     public fun delete(id: String): Boolean = folder(id).deleteRecursively()
 
-    /** Removes the folder of a job that failed or was cancelled before it wrote anything. */
-    public fun discardIfEmpty(id: String) {
-        val dir = folder(id)
-        if (dir.isDirectory && dir.list().isNullOrEmpty()) dir.delete()
-    }
-
     private fun folder(id: String): File {
         require(ID.matches(id)) { "not a song id" }
         return root.resolve(id)
@@ -135,6 +216,8 @@ public class SongLibrary(private val root: File) {
     private companion object {
         val ID = Regex("\\d{8}-\\d{6}")
         val AUDIO = listOf("flac", "wav", "mp3")
+        val CHECKPOINTS = listOf("score", "music", "sound")
+        const val JOB = "job.json"
         const val INFO = "info.json"
         const val REPLAY = "song.json"
     }

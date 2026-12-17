@@ -225,8 +225,8 @@ heard the 165.2 s song: instrumental outro, then the chorus came back at 2:42 an
   - Setting "When the phone gets hot" (`HeatMode`): **slow down** (default: rest 33% of each step's time at thermal moderate, pause at severe until
     moderate), **stay cooler** (33% at light, 100% at moderate, pause until light), **full speed**. `HeatGovernor` (core) holds the rules;
     the engine service feeds it Android's thermal status; the rest itself happens in the JNI cancel callback, which yue2.cpp calls before each music
-    token and flow step, so no patch was needed and the result does not change. Not covered: the VAE (about 45 s) and the transcriber,
-    which have no such call. After ten minutes of pausing without cooling, it goes on with 100% rest. The speed test always runs at full speed.
+    token, flow step and decoder tile (20 s of audio), so no patch was needed and the result does not change. Not covered: the transcriber,
+    which has no such call (the VAE does, between tiles; an earlier version of this note said otherwise). After ten minutes of pausing without cooling, it goes on with 100% rest. The speed test always runs at full speed.
   - A heat note above the setting, a "The phone is hot" question before a song or fix when the status is moderate or worse, a line while
     resting, and the seconds rested in the result (`rested_s`).
   - Checked with simulated states (`cmd thermalservice override-status N`, then `reset`): slower, pause, resume, cancel and the question all work.
@@ -239,6 +239,31 @@ heard the 165.2 s song: instrumental outro, then the chorus came back at 2:42 an
   - **The owner's ABC note, corrected:** with their tool the first songs came out without words because the melody stood in `V: Ins`; moving it to
     `V: Vocal` gave vocals. The song check now says so when the Vocal voice has no notes. Their song's outro already has rests in `V: Vocal`
     and notes in `V: Ins`, and the model still sang there, so that alone does not stop a repeated ending; the short-memory redraw does.
+- **Ninth round (2026-12-16): unfinished songs, dimmed screen, pausing proven harmless (owner's questions).** 110 tests pass; build 35 is on the phone.
+  - **Checkpoints**: patch `yue2-checkpoint` (generate.h, nar.h) + `yue2_checkpoint.h` + the end of `yue2_outro.h`. Next to the song the engine
+    keeps `song.score.ckpt` and `song.music.ckpt` (tokens and all counters of the song checks, every 100 tokens and on cancel) and
+    `song.sound.ckpt` (latents, after each flow step), each with a key, written to a temporary file and renamed. Starting the same job with the same
+    `out_base` goes on from them. **A new counter in the song checks must be added to `yue2_each_counter`.** The VAE stage (30 to 45 s) is done again.
+  - App: `SongLibrary.openJob` writes `job.json` (the whole job, with lyrics and score, in the app's private folder); `closeJob` removes it and the
+    checkpoints when the song is done. A folder with `job.json` and a checkpoint is an unfinished song: "My songs" lists it with
+    **Continue** and Delete, also after a cancel. Continue uses today's heat setting and otherwise the job's own settings. Speed tests are not kept.
+  - Host (CPU, Q5_K_M): a song with an 8 s pause is **byte-identical** to one without. Killed during the sound: same tokens, audio about 30 dB apart.
+    Killed during the music: kept part the same, then another valid take (first different token 27 after the restart), because tokens fed in
+    one block round differently from one by one. Also checked: killed twice, killed while writing its own score, cancel, a damaged file, another job's file.
+  - Phone (NPU, Q8_0, new ending on the 171 s song): force-stopped at 168 s of music and again after sound step 3 of 32; continued both times and
+    finished at 171.6 s, levels as in the original. The owner listened: good from beginning to end. Not tested there: model-written score, two sessions, FLAC.
+  - **Dimmed screen**: while the engine rests or pauses, the window's own brightness goes to 1% (no permission needed); a touch lights it for 20 s.
+    Checked with simulated heat. The heat note and the result now say that waiting makes the next song faster.
+  - `tools/host-harness` Harness: `-Dthreads`, `-Dnoabc=true`, `-Dpause_ms`.
+- **Tenth round (2026-12-17): Pause button (owner's idea).** 110 tests pass, builds locally with the NPU backend; **not yet run on a phone** (the
+  owner's phone is away for the evening).
+  - "Pause" beside Generate, and in the notification: `Jobs.pauseGeneration` is a cancel that keeps the job even before the first checkpoint, so the engine
+    process ends and its memory and the NPU are free. The same button reads "Continue" while a song is unfinished and takes the latest one.
+    `SongLibrary.unfinished` now lists every folder with a `job.json`, also one without checkpoints (app killed while loading). Cancel still drops a
+    job that has made nothing, and keeps one that has.
+  - Host: paused while loading (nothing to lose), in the music, in the sound (same music after continuing) and in the decoder (stops between tiles;
+    the decoder starts over, under 45 s).
+  - First thing to do with the phone: the "Pause button" list in `docs/TESTING.md`.
 - **Other YuE2 apps (read for ideas, no code taken):** YuE2 Studio has nothing for a singing outro beyond its tags. YuE2-ComfyUI
   (Apache-2.0) measured that one empty bar at the end of a score cuts singing past it from 5 of 18 to 7 of 64 songs,
   and redraws single sections with the model choosing the join: useful for section regeneration. The "min tokens"
@@ -294,7 +319,7 @@ only then ends properly. The owner listened to the 190 s song: it sounds good, b
 **Next actions, in order**
 1. (Done: the owner confirmed the second song rendered in one piece, seventh round.) On the phone, when cool:
    Fix on a song with a model-written score (and see the eighth round for what is left on heat).
-2. Keep what a cancelled song had already produced, if it can be rendered.
+2. A queue that starts the next song when the phone is cool. (Keeping a cancelled song's work: done, ninth round; hearing only the part made so far is not.)
 3. Y-26 (one and two sessions give different audio), Y-27 (pre-flight under-counts Q5_K_M), Y-22
    (VAE ops on the CPU for long songs). Replace the 256 MB split working-space guess.
 4. Later: regenerate only a section of a saved song (yue2.cpp's `source_tokens` continuation; every

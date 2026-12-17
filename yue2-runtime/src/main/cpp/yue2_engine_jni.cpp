@@ -41,8 +41,8 @@ static std::atomic<bool> g_busy{false};
 static std::atomic<bool> g_fresh{true};  // no step timed yet in this job
 static JavaVM *          g_vm = nullptr;
 
-// The pipeline asks between its steps (each music token, each flow step) whether to stop. That is also where a hot phone gets
-// its rest: a share of the time the step took, or a pause until the phone has cooled. Not in the VAE, which does not ask.
+// The pipeline asks between its steps (each music token, flow step and 20 s decoder tile) whether to stop. That is also where a hot phone gets
+// its rest: a share of the time the step took, or a pause until the phone has cooled.
 static std::atomic<int> g_rest{0};  // percent of the step's time; -1: pause
 static double           g_rested_s = 0.0;
 
@@ -344,6 +344,7 @@ static std::string generate(const std::string & request_json,
         yue2_load_redraw_plan(redraw_json, outro_from, cot_mode, [tok](const std::string & s) { return bpe_encode(tok, s); });
     }
 
+    yue2_checkpoint_base = out_base;  // goes on from what an earlier run of this job left there
     std::vector<Yue2Song> songs;
     std::string           error;
     bool                  ok = pipeline_generate(&pipeline, r, &songs, &error, is_cancelled, nullptr);
