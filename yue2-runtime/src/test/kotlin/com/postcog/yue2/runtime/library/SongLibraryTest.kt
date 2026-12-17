@@ -2,6 +2,7 @@ package com.postcog.yue2.runtime.library
 
 import com.postcog.yue2.core.engine.SongFault
 import com.postcog.yue2.core.protocol.Cot
+import com.postcog.yue2.core.song.AudioTags
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -39,6 +40,17 @@ class SongLibraryTest {
         lib.record("20261215-010000", info)
         assertEquals(info, lib.list().single().info)
         assertEquals(190.0, lib.list().single().seconds, 0.0)
+    }
+
+    @Test fun theAudioFileCarriesTheRecipe() {
+        song("20261215-010000", json = """{"style":"s","lyrics":"[Verse]\nl","abc":"X:1","lm_seed":42,"semantic_tokens":"5,6"}""")
+        lib.record("20261215-010000", SongLibrary.Info("t", 1.0, "model.gguf", "HTP0", 32, endedItself = true))
+        assertTrue(lib.embed("20261215-010000"))
+        assertFalse(lib.embed("20261215-010000")) // once is enough
+        val recipe = lib.list().single().audio.inputStream().use(AudioTags::read)!!
+        assertEquals(lib.base("20261215-010000"), lib.baseFromRecipe(recipe))
+        assertTrue(recipe.contains("model.gguf"))
+        assertNull(lib.baseFromRecipe("{}"))
     }
 
     @Test fun olderSongsGetTheirLengthFromTheTokens() {

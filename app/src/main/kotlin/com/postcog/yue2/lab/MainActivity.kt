@@ -30,11 +30,13 @@ import android.widget.Toast
 import androidx.core.content.FileProvider
 import com.postcog.yue2.core.Samples
 import com.postcog.yue2.core.abc.AbcException
+import com.postcog.yue2.core.abc.MidiFile
 import com.postcog.yue2.core.abc.NativeAbc
 import com.postcog.yue2.core.diag.Json
 import com.postcog.yue2.core.preflight.Severity
 import com.postcog.yue2.core.preflight.SongPreflight
 import com.postcog.yue2.core.protocol.Cot
+import com.postcog.yue2.core.song.AudioTags
 import com.postcog.yue2.runtime.DeviceProbe
 import com.postcog.yue2.runtime.DiagnosticsStore
 import com.postcog.yue2.runtime.NpuProbe
@@ -169,6 +171,12 @@ class MainActivity : Activity() {
             button("Score from a recording…") { pickRecording() },
             button("Load sample song") { loadSample() },
         ))
+        col.addView(row(
+            button("Play / stop melody") { playMelody(abcIn.text.toString()) },
+            button("Song file made here…") { pickSong() },
+        ))
+        col.addView(note("Play melody: hear the score on simple instruments before the song is made: the vocal line as a flute, the " +
+            "instrument line as a piano, the chords as strings. It runs on your phone's own synthesizer at once, without the model."))
         col.addView(note("Score from a recording: listens to a song file on your phone and writes its melody and chords as ABC, " +
             "to use as a base. Needs the two optional files in section 3."))
         col.addView(row(
@@ -369,6 +377,43 @@ class MainActivity : Activity() {
         }, REQ_RECORDING)
     }
 
+    /** Plays the score as MIDI on the phone's synthesizer. */
+    internal fun playMelody(abc: String) {
+        val score = try {
+            NativeAbc.parse(abc)
+        } catch (e: AbcException) {
+            songOut.text = "❌ This score cannot be played: ${e.message}"
+            return toast("The score has a mistake, so it cannot be played: ${e.message}")
+        }
+        if (score.voices.values.all { it.notes.isEmpty() && it.chords.isEmpty() }) return toast("The score has no notes.")
+        val file = java.io.File(cacheDir, "melody-${sha(abc)}.mid")
+        cacheDir.listFiles { f -> f.name.startsWith("melody-") && f != file }?.forEach { it.delete() }
+        if (!file.isFile) file.writeBytes(MidiFile.of(score))
+        player.toggle(file)
+    }
+
+    private fun pickSong() {
+        diag.info("file_pick", "Opening file picker", mapOf("for" to "song"))
+        startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "audio/*"
+        }, REQ_SONG)
+    }
+
+    /** Loads the inputs a song made by this app carries in its file. */
+    private fun loadSongFile(uri: Uri) {
+        worker.execute {
+            val recipe = runCatching { contentResolver.openInputStream(uri)!!.use(AudioTags::read) }.getOrNull()
+            val base = recipe?.let { (application as LabApp).jobs.library.baseFromRecipe(it) }
+            diag.info("song_file", if (base == null) "no inputs found" else "inputs loaded", mapOf("recipe_chars" to recipe?.length))
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                if (base == null) songOut.text = "❌ This file does not carry a YuE2 Lab song's inputs. Only songs saved or shared by this app do."
+                else { loadRequest(base.request); songOut.text = "Style, lyrics, score, mode and seed loaded from the file. Tap “Check song”." }
+            }
+        }
+    }
+
     private fun loadSample() {
         diag.step("load_sample") {
             styleIn.setText(Samples.STYLE)
@@ -407,6 +452,10 @@ class MainActivity : Activity() {
         if (requestCode == REQ_MODEL) {
             diag.info("file_pick", "model file chosen", mapOf("name" to displayName(uri)))
             (application as LabApp).jobs.import(uri)
+            return
+        }
+        if (requestCode == REQ_SONG) {
+            loadSongFile(uri)
             return
         }
         if (requestCode == REQ_RECORDING) {
@@ -546,5 +595,6 @@ class MainActivity : Activity() {
         const val REQ_LYRICS = 2
         const val REQ_MODEL = 3
         const val REQ_RECORDING = 4
+        const val REQ_SONG = 5
     }
 }

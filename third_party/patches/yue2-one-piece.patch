@@ -1,0 +1,34 @@
+YuE2-Android build-time patch for yue2.cpp (pinned at 1c5453a). MIT, like yue2.cpp.
+Renders a song's sound in one piece when its tokens fit the KV cache and the model's context (24,576). yue2.cpp sizes
+the acoustic pieces by the cache instead, which this app makes as small as the job allows. The second piece starts
+without the first one's sound, so the music changed at the cut (heard at 165 s).
+Applied by yue2-runtime/src/main/cpp/CMakeLists.txt to a copy of src/ in the build folder.
+
+--- a/src/pipeline.h
++++ b/src/pipeline.h
+@@ -569,7 +569,9 @@ static bool pipeline_generate(Yue2Pipeline *          p,
+             yue2_fail(error, "[Pipeline]", "empty semantic stream");
+             return false;
+         }
+-        chunk_sizes[i] = (context - (int) prefixes[i].size() - 3) / 2;
++        // YuE2-Android patch: the cache only holds the prefix, the codes and the end token. The latent block counts
++        // against the model's context, not against a cache sized to the job: that cut songs near 165 s in two
++        chunk_sizes[i] = std::min((YUE2_CONTEXT - (int) prefixes[i].size() - 3) / 2, context - (int) prefixes[i].size() - 1);
+         if (chunk_sizes[i] < 1) {
+             yue2_fail(error, "[Pipeline]", "prefix %zu leaves no acoustic context in %d", prefixes[i].size(), context);
+             return false;
+--- a/src/nar.h
++++ b/src/nar.h
+@@ -342,8 +342,10 @@ static bool nar_build_graph(Yue2NAR * n, const Qw3lmKvCache * kv, int T_lat, int
+     int                   H         = c.hidden_size;
+     int                   N         = T_lat + 2;
+ 
+-    if (ar_len < 1 || ar_len + N > kv->cfg.max_seq_len) {
+-        fprintf(stderr, "[NAR] FATAL: prefix %d plus latent block %d exceeds the context %d\n", ar_len, N,
++    // YuE2-Android patch: only the prefix is read from the cache, the latent block is not stored there
++    const int context = n->cfg.max_seq_len;
++    if (ar_len < 1 || ar_len > kv->cfg.max_seq_len || ar_len + N > context) {
++        fprintf(stderr, "[NAR] FATAL: prefix %d plus latent block %d exceeds the context %d or the cache %d\n", ar_len, N, context,
+                 kv->cfg.max_seq_len);
+         return false;
+     }

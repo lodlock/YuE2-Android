@@ -156,10 +156,22 @@ class Jobs(private val app: LabApp, private val diag: Diagnostics) {
                     diag.warn("library.record", "could not write the song's details", mapOf("id" to stamp, "error" to e.javaClass.simpleName))
                 }
                 changed()
-                KeepAliveService.stopIfIdle(app, this@Jobs)
+                if (result.ok) Thread({
+                    embedRecipe(stamp)
+                    KeepAliveService.stopIfIdle(app, this@Jobs)
+                }, "yue2-tags").start() else KeepAliveService.stopIfIdle(app, this@Jobs)
             }
         }, fix)
         return null
+    }
+
+    /** Puts what the song was made from into its audio file ([SongLibrary.embed]); takes a moment for a large file. */
+    fun embedRecipe(id: String) {
+        try {
+            if (library.embed(id)) diag.info("library.tags", "the song's inputs were written into its file", mapOf("id" to id))
+        } catch (e: Exception) {
+            diag.warn("library.tags", "could not write the song's inputs into its file", mapOf("id" to id, "error" to e.javaClass.simpleName))
+        }
     }
 
     fun cancelGeneration() {

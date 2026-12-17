@@ -3,6 +3,7 @@ package com.postcog.yue2.runtime.library
 import com.postcog.yue2.core.engine.SongFault
 import com.postcog.yue2.core.protocol.Cot
 import com.postcog.yue2.core.protocol.SongRequest
+import com.postcog.yue2.core.song.AudioTags
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -56,16 +57,45 @@ public class SongLibrary(private val root: File) {
 
     /** The song's own inputs, or null when its replay request is missing or unreadable. */
     public fun base(id: String): Base? = try {
-        val o = JSONObject(folder(id).resolve(REPLAY).readText())
+        baseOf(JSONObject(folder(id).resolve(REPLAY).readText()))
+    } catch (_: Exception) {
+        null
+    }
+
+    /** The inputs in a [recipe] read back from a song file, or null. */
+    public fun baseFromRecipe(recipe: String): Base? = try {
+        baseOf(JSONObject(recipe).getJSONObject("request"))
+    } catch (_: Exception) {
+        null
+    }
+
+    /**
+     * Everything a song was made from, as one JSON object: `request` is yue2.cpp's replay request (style, lyrics, score,
+     * seeds, steps and the music tokens), `details` the app's own record (backbone, device, faults, ...).
+     */
+    public fun recipe(id: String): String = JSONObject().put("format", "yue2-android-recipe").put("version", 1)
+        .put("request", JSONObject(folder(id).resolve(REPLAY).readText()))
+        .put("details", folder(id).resolve(INFO).takeIf { it.isFile }?.let { JSONObject(it.readText()) } ?: JSONObject())
+        .toString()
+
+    /** Writes title, lyrics and [recipe] into the song's audio file, once. Returns false when they were there already. */
+    @Synchronized
+    public fun embed(id: String): Boolean {
+        val song = list().firstOrNull { it.id == id } ?: return false
+        if (song.audio.inputStream().use(AudioTags::read) != null) return false
+        val base = base(id) ?: return false
+        AudioTags.write(song.audio, song.info?.title ?: base.request.style.take(48), base.request.lyrics, recipe(id))
+        return true
+    }
+
+    private fun baseOf(o: JSONObject): Base {
         val cot = Cot.entries.firstOrNull { it.wire == o.optString("cot", Cot.FULL.wire) } ?: Cot.FULL // yue2.cpp omits defaults
         val abc = o.optString("abc", "").takeIf { it.isNotBlank() && cot != Cot.OFF }
-        Base(
+        return Base(
             SongRequest(o.getString("style"), o.getString("lyrics"), cot, seed = o.optLong("lm_seed", 831001), abc = abc),
             o.optDouble("duration", 0.0).takeIf { it > 0 },
             o.optString("semantic_tokens", ""),
         )
-    } catch (_: Exception) {
-        null
     }
 
     /** Removes a song and everything stored with it. */

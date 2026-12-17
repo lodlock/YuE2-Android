@@ -181,8 +181,8 @@ heard the 165.2 s song: instrumental outro, then the chorus came back at 2:42 an
   - **Lyrics** button in My songs: the words the song was given, with copy, share and use in section 2. They are not
     transcribed from the audio: words the model makes up itself are not shown. That needs a speech recogniser (idea:
     whisper.cpp, MIT, as an optional download like the transcriber).
-  - Second song's sudden change at 2:44: no fault of the redraw. All takes drop the drums about two bars before the
-    score's end, also with busier bars written there: the model winds down by itself.
+  - Second song's sudden change at 2:44: no fault of the redraw. (The first explanation here, that the model winds down by
+    itself, was wrong: see the seventh round.)
 - **Sixth round: sung sections played without their vocal (check 6, fault `unsung`).** The second song's bridge was
   played but not sung in 7 of 14 takes. The section's music is now also compared with a prompt that has no words and rests for
   its notes (`SectionCheck.unsung`). Own minus unsung: 0.09 or less in the unsung sections, 0.12 or more in that song's sung
@@ -195,6 +195,32 @@ heard the 165.2 s song: instrumental outro, then the chorus came back at 2:42 an
     31 s of it for the checks, one redraw; the transcript has no chorus after the last verse. Originals and new versions are all in My songs.
     Battery 38.8 °C and thermal moderate after the two jobs back to back. Lyrics was opened; its Copy, Share and Use were not tried.
     Not seen on the phone yet: an `unsung`, `section` or `interlude` fault and its fix, a song with a model-written score, auto mode in this build.
+- **Seventh round (2026-12-16): the sound is rendered in one piece (Y-29), the song's inputs travel in its file, and the score can be played.**
+  - **Owner's listening to round six:** phone join at 2:26 smooth; the new ending fits the song; the second song's bridge is sung naturally,
+    but every version, redrawn or not, changes its sound at about 2:45, "as if two songs were spliced together".
+  - **Cause (Y-29):** yue2.cpp cuts the acoustic stage into pieces of `(context - prefix - 3) / 2` frames and takes "context" from the KV
+    cache size. The app makes that cache as small as the job allows (10,240 here), so the cut fell at 4,139 frames, 165.6 s, and the
+    second piece was rendered without hearing the first. The NAR only reads the prefix rows from the cache; its own block is never stored
+    there. Patch `yue2-one-piece.patch` (`pipeline.h`, `nar.h`) counts that block against the model's 24,576 instead. No extra cache.
+    The owner's own song (160 s) was never long enough to be cut. Longer phone songs before this build were.
+  - **Result on GPU,** same tokens rendered both ways, 14 takes: the jump in bass level across 165.6 s was 7 to 44 dB, and is 1 to 12 dB in one piece
+    (music does change there); above 2.4 kHz 3 to 38 dB, now 0 to 10 dB. **Confirmed by the
+    owner:** seeds 0, 10, 12 and 13 change at 2:45 before and are smooth in one piece; both phone songs (171 and 234 s) are smooth too.
+  - **On the phone** (NPU, Q8_0, one session, 32 steps): Fix on the second song, seed 10 (build 31): 502 s, skipped verse and unsung bridge both
+    found and redrawn (four redraws), 4,280 frames in `1 chunk`, 7.1 s a step.  New ending on a 234 s song
+    (build 32): 516 s, 5,849 frames in one piece, about 13.2 s a step (time per step grows faster than the length), one session with
+    1,232 MB of cache. It was the third heavy job in an hour, charging: thermal **severe** for the last samples, battery 39.9 °C. No song
+    over 234 s has been rendered in one piece on the phone.
+  - **Inputs in the file:** `AudioTags` (core) writes title, lyrics and a JSON recipe into mp3 (ID3v2.4), wav (`id3 ` chunk) and flac (Vorbis comment), key
+    `YUE2_RECIPE`: `request` is yue2.cpp's replay request (style, lyrics, ABC, seeds, steps, music tokens), `details` is `info.json`. Written
+    once after a song is recorded, and before Save to Music or Share for older songs (`SongLibrary.embed`). "Song file made here…" in
+    section 2 loads them back. Anyone who gets the file can read them; the screen says so.
+  - **Play / stop melody** in section 2, and "Play melody" in the score view: `MidiFile` (core) turns the score into a MIDI file that Android's own
+    synthesizer plays (Vocal flute, Ins piano, chords strings). No download. Checked against the JDK's MIDI reader; plays on the phone.
+  - On the phone (build 32): the melody plays; a song saved to Music and opened with "Song file made here…" loads its inputs; a score from a 60 s
+    recording took 179 s on the CPU (4.6 GB peak memory, thermal moderate; started warm) with the right key and meter and 91 bpm for 92. Both
+    optional transcriber files are now installed there. 105 tests pass. Not checked on the phone: tags in flac and wav (unit-tested).
+  - Two test songs written by the agent were put into the phone's song list ("TEST river", "TEST long river"), plus the versions made from them.
 - **Other YuE2 apps (read for ideas, no code taken):** YuE2 Studio has nothing for a singing outro beyond its tags. YuE2-ComfyUI
   (Apache-2.0) measured that one empty bar at the end of a score cuts singing past it from 5 of 18 to 7 of 64 songs,
   and redraws single sections with the model choosing the join: useful for section regeneration. The "min tokens"
@@ -248,8 +274,8 @@ only then ends properly. The owner listened to the 190 s song: it sounds good, b
 - Open: nobody has heard it yet, and only one song was tested.
 
 **Next actions, in order**
-1. The owner listens to the sixth round (phone original, fixed and new ending; second song seeds 0, 10, 12). On the phone: Fix on
-   a song with a model-written score, and a score from a recording (`docs/TESTING.md`).
+1. (Done: the owner confirmed the second song rendered in one piece, seventh round.) On the phone, when cool:
+   Fix on a song with a model-written score, and heat: a song of four minutes ends at thermal severe when the phone starts warm.
 2. Keep what a cancelled song had already produced, if it can be rendered.
 3. Y-26 (one and two sessions give different audio), Y-27 (pre-flight under-counts Q5_K_M), Y-22
    (VAE ops on the CPU for long songs). Replace the 256 MB split working-space guess.
