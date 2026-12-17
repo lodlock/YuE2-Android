@@ -44,6 +44,8 @@ class Jobs(private val app: LabApp, private val diag: Diagnostics) {
         val result: EngineResult? = null,
         /** A recording being written down as a score, not a song being made. */
         val transcription: Boolean = false,
+        /** What the engine last said about resting because of heat, or null at full speed. */
+        val heat: String? = null,
     )
 
     @Volatile var transfer: Transfer? = null
@@ -139,7 +141,10 @@ class Jobs(private val app: LabApp, private val diag: Diagnostics) {
             }
 
             override fun onLine(line: String) {
-                generation = generation?.let { it.copy(lines = (it.lines + line).takeLast(12)) }
+                generation = generation?.let {
+                    val heat = if (line.startsWith("[Heat]")) line.removePrefix("[Heat] ").trim().takeUnless { l -> "full speed" in l } else it.heat
+                    it.copy(lines = (it.lines + line).takeLast(12), heat = heat)
+                }
                 changed()
             }
 

@@ -2,16 +2,20 @@ package com.postcog.yue2.runtime.engine
 
 import android.app.Service
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.Message
 import android.os.Messenger
+import android.os.PowerManager
 import android.os.Process
 import android.os.RemoteException
 import android.util.Log
 import com.postcog.yue2.core.audio.FlacEncoder
+import com.postcog.yue2.core.engine.HeatGovernor
+import com.postcog.yue2.core.engine.HeatMode
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
@@ -77,6 +81,7 @@ public class Yue2EngineService : Service() {
             return
         }
         jobRan = true
+        watchHeat(HeatMode.fromWire(data.getString(EngineProtocol.KEY_HEAT)))
         val splitLayer = data.getInt(EngineProtocol.KEY_SPLIT_LAYER, 0)
         pointDspAtAppLibraries(data.getString(EngineProtocol.KEY_POWER_MODE), if (splitLayer > 0) 2 else 1)
         Thread({
@@ -107,6 +112,17 @@ public class Yue2EngineService : Service() {
             send(reply, EngineProtocol.MSG_RESULT, EngineProtocol.KEY_RESULT, result)
             busy.set(false)
         }, "yue2-engine").apply { priority = Thread.MAX_PRIORITY }.start()
+    }
+
+    /** Lets the engine rest between steps when Android says the phone is hot. The process ends with the job, and the listener with it. */
+    private fun watchHeat(mode: HeatMode) {
+        if (Build.VERSION.SDK_INT < 29 || NativeEngine.loadError != null) return
+        val governor = HeatGovernor(mode)
+        NativeEngine.nativeRest(0)
+        // Called at once with the current status, then on every change
+        getSystemService(PowerManager::class.java).addThermalStatusListener(mainExecutor) { status ->
+            NativeEngine.nativeRest(governor.restPercent(status))
+        }
     }
 
     /**
@@ -213,6 +229,7 @@ internal object EngineProtocol {
     const val KEY_OUTRO_REQUEST = "outro_request"
     const val KEY_OUTRO_FROM = "outro_from"
     const val KEY_REST = "rest"
+    const val KEY_HEAT = "heat"
     const val KEY_LINE = "line"
     const val KEY_RESULT = "result"
 }

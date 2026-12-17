@@ -221,6 +221,24 @@ heard the 165.2 s song: instrumental outro, then the chorus came back at 2:42 an
     recording took 179 s on the CPU (4.6 GB peak memory, thermal moderate; started warm) with the right key and meter and 91 bpm for 92. Both
     optional transcriber files are now installed there. 105 tests pass. Not checked on the phone: tags in flac and wav (unit-tested).
   - Two test songs written by the agent were put into the phone's song list ("TEST river", "TEST long river"), plus the versions made from them.
+- **Eighth round (2026-12-16): heat (owner's request).** 108 tests pass; builds 33 and 34 run on the phone.
+  - Setting "When the phone gets hot" (`HeatMode`): **slow down** (default: rest 33% of each step's time at thermal moderate, pause at severe until
+    moderate), **stay cooler** (33% at light, 100% at moderate, pause until light), **full speed**. `HeatGovernor` (core) holds the rules;
+    the engine service feeds it Android's thermal status; the rest itself happens in the JNI cancel callback, which yue2.cpp calls before each music
+    token and flow step, so no patch was needed and the result does not change. Not covered: the VAE (about 45 s) and the transcriber,
+    which have no such call. After ten minutes of pausing without cooling, it goes on with 100% rest. The speed test always runs at full speed.
+  - A heat note above the setting, a "The phone is hot" question before a song or fix when the status is moderate or worse, a line while
+    resting, and the seconds rested in the result (`rested_s`).
+  - Checked with simulated states (`cmd thermalservice override-status N`, then `reset`): slower, pause, resume, cancel and the question all work.
+  - Measured, charging, new ending on the 234 s song twice in a row: first from 26.8 °C battery, 494 s, light at the end, 35.0 °C, no rest.
+    Second at once after it: moderate from 117 s, 618 s with 124 s of rest, 12.7 to 16.8 s a step, never severe, 40.1 °C at the end and
+    **still rising**. In the seventh round the same job was severe at 39.9 °C, but after other work, so this is not a clean comparison. A
+    real severe pause and the "stay cooler" choice have not been measured. If 33% proves too little, raise it in `HeatGovernor`.
+  - Ideas not tried: ADPF performance hints, switching the NPU power mode during a job (it is read once at the start), a queue that starts the next
+    song when the phone is cool.
+  - **The owner's ABC note, corrected:** with their tool the first songs came out without words because the melody stood in `V: Ins`; moving it to
+    `V: Vocal` gave vocals. The song check now says so when the Vocal voice has no notes. Their song's outro already has rests in `V: Vocal`
+    and notes in `V: Ins`, and the model still sang there, so that alone does not stop a repeated ending; the short-memory redraw does.
 - **Other YuE2 apps (read for ideas, no code taken):** YuE2 Studio has nothing for a singing outro beyond its tags. YuE2-ComfyUI
   (Apache-2.0) measured that one empty bar at the end of a score cuts singing past it from 5 of 18 to 7 of 64 songs,
   and redraws single sections with the model choosing the join: useful for section regeneration. The "min tokens"
@@ -275,7 +293,7 @@ only then ends properly. The owner listened to the 190 s song: it sounds good, b
 
 **Next actions, in order**
 1. (Done: the owner confirmed the second song rendered in one piece, seventh round.) On the phone, when cool:
-   Fix on a song with a model-written score, and heat: a song of four minutes ends at thermal severe when the phone starts warm.
+   Fix on a song with a model-written score (and see the eighth round for what is left on heat).
 2. Keep what a cancelled song had already produced, if it can be rendered.
 3. Y-26 (one and two sessions give different audio), Y-27 (pre-flight under-counts Q5_K_M), Y-22
    (VAE ops on the CPU for long songs). Replace the 256 MB split working-space guess.

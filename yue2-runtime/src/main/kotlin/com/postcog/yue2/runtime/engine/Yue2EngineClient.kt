@@ -53,6 +53,8 @@ public data class EngineResult(
     /** Where the song left its score; [faultsFixed] says whether those parts were drawn again. */
     val faults: List<SongFault> = emptyList(),
     val faultsFixed: Boolean = false,
+    /** Seconds the engine rested because the phone was hot. */
+    val restedSeconds: Double = 0.0,
 ) {
     public companion object {
         internal fun parse(json: String): EngineResult {
@@ -76,6 +78,7 @@ public data class EngineResult(
                     (0 until f.length()).map { i -> f.getJSONObject(i).let { SongFault(it.getString("kind"), it.getDouble("at")) } }
                 }.orEmpty(),
                 faultsFixed = o.optBoolean("faults_fixed"),
+                restedSeconds = o.optDouble("rested_s", 0.0),
             )
         }
 
@@ -147,7 +150,7 @@ public class Yue2EngineClient(private val context: Context, private val diag: Di
             "style_chars" to request.style.length, "lyrics_chars" to request.lyrics.length,
             "abc_chars" to (request.abc?.length ?: 0), "abc_sha256" to request.abc?.let(::sha256),
             "duration_s" to options.durationSeconds, "steps" to options.steps, "format" to options.outputFormat, "cpu_threads" to options.cpuThreads, "device" to options.device.wire, "power_mode" to options.powerMode.wire, "npu_sessions" to options.npuSessions.wire,
-            "end_with_score" to options.endWithScore, "faults" to options.faults.wire, "fix" to fix?.let { if (it.newEnding) "new_ending" else "faults" }, "end_start_frame" to ending?.startFrame, "end_stop_frame" to ending?.stopFrame, "outro_start_frame" to ending?.outroStartFrame,
+            "end_with_score" to options.endWithScore, "faults" to options.faults.wire, "heat" to options.heat.wire, "fix" to fix?.let { if (it.newEnding) "new_ending" else "faults" }, "end_start_frame" to ending?.startFrame, "end_stop_frame" to ending?.stopFrame, "outro_start_frame" to ending?.outroStartFrame,
             "outro_from_frame" to ending?.outroFromFrame, "rest_frames" to ending?.restFrames, "section_checks" to (ending?.sections?.size ?: 0), "outro_abc_chars" to (ending?.outroRequest?.abc?.length ?: 0),
             "max_seq" to maxSeq, "kv_mb_est" to EngineRequest.kvMegabytes(maxSeq),
             "model" to model.name, "model_bytes" to model.length(), "vae" to vae.name, "vae_bytes" to vae.length(),
@@ -192,6 +195,7 @@ public class Yue2EngineClient(private val context: Context, private val diag: Di
             putString(EngineProtocol.KEY_OUTRO_REQUEST, ending?.redrawJson(options, fix) ?: "")
             putInt(EngineProtocol.KEY_OUTRO_FROM, ending?.outroFromFrame ?: 0)
             putInt(EngineProtocol.KEY_REST, ending?.restFrames ?: 0)
+            putString(EngineProtocol.KEY_HEAT, options.heat.wire)
         })
     }
 
@@ -301,7 +305,7 @@ public class Yue2EngineClient(private val context: Context, private val diag: Di
         try { context.unbindService(conn) } catch (_: Exception) {}
         val data = linkedMapOf<String, Any?>("ok" to result.ok, "elapsed_ms" to System.currentTimeMillis() - startedAt,
             "device" to result.device, "audio_seconds" to result.seconds, "truncated" to result.truncated, "faded_s" to result.fadedSeconds, "score_generated" to result.scoreGenerated,
-            "audio_bytes" to result.audio?.length(), "audio_ext" to result.audio?.extension, "flac_error" to result.flacError, "faults" to result.faults.map { "${it.kind}@${it.seconds}" }, "faults_fixed" to result.faultsFixed, "stage" to result.stage, "error" to result.error)
+            "audio_bytes" to result.audio?.length(), "audio_ext" to result.audio?.extension, "flac_error" to result.flacError, "faults" to result.faults.map { "${it.kind}@${it.seconds}" }, "faults_fixed" to result.faultsFixed, "rested_s" to result.restedSeconds, "stage" to result.stage, "error" to result.error)
         if (result.ok) diag.info("engine.result", "generation finished", data)
         else diag.error("engine.result", "generation failed", data)
         val l = listener

@@ -129,6 +129,13 @@ Done on the phone on 2026-12-16: 1, 2, 4, New ending once (3), and opening Lyric
 5. The same on a song made in *full* mode with an empty ABC box.
 6. **Lyrics** on a song: Copy, Share and Use in section 2.
 
+## What to test (heat)
+
+1. Make two or three songs in a row with **When the phone gets hot** on *Slow down*. Section 4 shows a heat line while it rests, and the result says
+   for how long. The log has `[Heat]` lines. Note whether it ever reaches "severe", and whether a pause there ends.
+2. The same with *Stay cooler*.
+3. Start a song while the phone is hot: it should ask first.
+
 ## What to test (long songs, song files, melody)
 
 1. A song of three minutes or more: the log says `1 chunk`, and the sound does not change suddenly near 2:45.

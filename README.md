@@ -8,9 +8,11 @@ What sets it apart: you can give YuE2 **your lyrics and your own ABC melody at t
 and it sings your tune instead of inventing one. This is YuE2's native "score-conditioned"
 mode (`cot = full` with a chord-annotated ABC, or `cot = melody` with a chord-free ABC).
 
-> **Status: milestone 1.** Song input, ABC checking, the device/NPU check and the diagnostics
-> log work. No audio is generated yet: the inference engine is the next milestone. See
-> [docs/ROADMAP.md](docs/ROADMAP.md).
+> **Status: test app.** It makes whole songs on the phone (tested on one model, a OnePlus 15: a 2:40 song in about
+> eight minutes on the NPU). The screens are still a plain test bench. See [docs/ROADMAP.md](docs/ROADMAP.md).
+
+> **Heat:** making songs is heavy work and the phone gets hot, above all with several songs in a row, long songs, or while
+> charging. Let it cool between songs. By default the app slows down when Android reports heat and pauses when it is severe.
 
 ## Get the test app
 
