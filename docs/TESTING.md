@@ -113,7 +113,8 @@ model sings in the outro it adds `singing in the instrumental outro ... drawing 
 join right after the last line, the whole last verse, and a full outro. `an instrumental part runs on`
 means an interlude went on too long and the song was drawn again from just before it.
 `section 5 of 17: own words ..., earlier words ...` appears once per sung section from the second on. `the song sings an
-earlier section ... drawing again` means a verse was skipped. Note how long the pause at each `section` line is.
+earlier section ... drawing again` means a verse was skipped; `the song sings through an interlude` means the interlude came a section late.
+`the last sung section starts at ... outro moved by ...` shows how late the song runs: it may end that much after its score. Note how long the pause at each `section` line is.
 
 ## What to test (scores)
 

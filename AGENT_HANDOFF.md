@@ -116,8 +116,7 @@ heard the 165.2 s song: instrumental outro, then the chorus came back at 2:42 an
     sings the wrong section cannot be seen by a sung/instrumental check. About 1 in 40.
   - **Not covered:** a song whose score the model writes itself has no `EndingPlan` (the app does not know the score when the
     job starts), so none of these checks run for it.
-- **Third round: extra line and lost verse (built locally, 97 tests pass, GPU only; not on the phone; heard
-  by the owner).**
+- **Third round: extra line and lost verse (GPU only; heard by the owner).**
   - Extra line (seeds 1, 9, 18, 28): the lyrics ended up to 4 s before the score's last note and the model filled the
     notes left over. Nothing may be sung after the cut now, and retries start up to 3 s earlier with a prompt whose
     last sung bars are rests (`EndingPlan.restedRequest`): 0 to 2 of 16 tries were clean with the notes, 12 to 16 of 16 without
@@ -137,8 +136,31 @@ heard the 165.2 s song: instrumental outro, then the chorus came back at 2:42 an
     are crammed together (part of each is missing). Seed 61: the whole last verse is replaced by made-up words, so it is
     worse than the recogniser suggested. All three passed the section check: it cannot see a misplaced interlude, two
     verses squeezed into one, or made-up words.
-  - **Unknown on the phone:** the time of the checks (up to 3 passes of about 600 tokens for each section), and
-    whether the NPU runs the side pass. The 0.3 limit comes from one song only.
+- **Fourth round: late songs and the moved interlude (97 tests pass; on the phone; heard by the owner).**
+  - Cause of seeds 49 and 61: both takes were complete before the redraw touched them. They only ran 5 to 6 s slower than
+    the others, and the cut landed inside their last verse. `yue2_outro_align` now finds where the last verse starts (the
+    point where the music stops fitting the previous section's words and starts fitting its own) and expects the end
+    as much later as in the score. A late song gets its outro and its end moved by as much, so it can be longer than
+    its score (162.6 s for 160.4 s, and 180.8 s for 172 s in the second song). Needs two last sung sections next to each other with different words.
+  - Seed 26: the model sang through the interlude and rested in the verse after it. Now drawn again when an interlude
+    sounds more sung than the section after it (by 0.2; 0.44 in that take, -0.13 or lower in good ones).
+    A fixed limit fails: it fired on most takes of the second song below, whose singer is soft.
+  - Owner's song, GPU: seeds 26, 49, 61, 9, 18, 28, 1 and 60 to 79 all sing every verse and keep a clean outro by the
+    recogniser, in 1 or 2 outro redraws (seeds 49 and 61 used to need 9).
+  - **Second song** (`tools/host-harness/songs/river.json`, written for this: 92 bpm, G major, 8-bar sections, a bridge, last
+    section a repeated chorus): 14 takes. The -0.3 limit holds: the two takes it fired on were really late (-0.37 or lower), all
+    others -0.15 or higher. One was rescued; seed 7 stayed 9 s late in all 6 tries and now simply ends 9 s later, complete.
+  - **Owner's listening (2026-12-16):** seeds 26, 49 and 61: interlude in the right place, last two verses right. Seed 28: the late
+    sounds are brass. Third phone song: the join of the redraw is smooth. Second song: seed 7 (9 s late) is the same all
+    the way through, but seeds 2 and 13 suddenly change their music near the end (seed 2 at about 2:44; neither was redrawn there).
+  - **Open, new:** in 7 of those 14 takes the model plays the 4-bar bridge without singing it (and in seed 10 also the verse after
+    the interlude). No check sees it: its music still fits the bridge's prompt best. The sung score does separate
+    them (-0.08 or lower against -0.06 or higher, other sections about 0.04), but a limit from one song is not safe:
+    in the owner's song a good take has a section 0.2 below its neighbours (seed 49, section 6).
+  - **On the phone** (NPU, Q8_0, 32 steps, the owner's song; seeds 831001 to 831003): the NPU runs the section checks, about 1 s
+    each, all 113 LM matmuls on HTP0. 492, 488 and 488 s in total; all lyrics and a clean outro by the recogniser in
+    all three. The third sang in its outro: one redraw was enough, and putting 7,736 tokens back took 3.5 s.
+    Thermal moderate at worst (39.7 °C, third song in a row, charging). A section or interlude redraw has not happened on the phone yet.
 - **Other YuE2 apps (read for ideas, no code taken):** YuE2 Studio has nothing for a singing outro beyond its tags. YuE2-ComfyUI
   (Apache-2.0) measured that one empty bar at the end of a score cuts singing past it from 5 of 18 to 7 of 64 songs,
   and redraws single sections with the model choosing the join: useful for section regeneration. The "min tokens"
@@ -192,9 +214,9 @@ only then ends properly. The owner listened to the 190 s song: it sounds good, b
 - Open: nobody has heard it yet, and only one song was tested.
 
 **Next actions, in order**
-1. Fix seeds 26, 49 and 61 (above); test on a second song with its own score. The phone is back: install the local build on the phone and make the owner's song (ask first). Look for the `[Ending]`
-   lines, the time of each redraw and of putting the song back, and any NPU memory failure there; the
-   owner listens to the outro and to the join before the last sung note.
+1. Find why the second song's music changes near the end. Offer a redraw as a choice that keeps the original too (owner's
+   idea), and show a song's lyrics next to its score (owner's request). Then: a check for a sung section
+   that is only played (above), tried on at least both songs.
 2. Keep what a cancelled song had already produced, if it can be rendered.
 3. Y-26 (one and two sessions give different audio), Y-27 (pre-flight under-counts Q5_K_M), Y-22
    (VAE ops on the CPU for long songs). Replace the 256 MB split working-space guess.
