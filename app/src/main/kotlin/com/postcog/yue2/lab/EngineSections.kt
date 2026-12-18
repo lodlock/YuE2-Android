@@ -539,8 +539,19 @@ class EngineSections(
         val opt = current.copy(durationSeconds = duration, steps = s.info?.steps?.takeIf { it > 0 } ?: current.steps, endWithScore = true)
         val plan = EndingPlan.of(base.request, opt)
         if (newEnding && (plan == null || plan.outroStartFrame == 0)) return a.toast("This song's score has no instrumental outro to play again.")
-        if (warnIfHot(opt.heat) { launchFix(s, base, opt, newEnding) }) return
+        // Another song runs or waits: this one waits its turn
+        if (jobs.generationRunning || jobs.library.queued().isNotEmpty()) return queueFix(s, base, opt, newEnding)
+        if (warnIfHot(opt.heat, queue = { queueFix(s, base, opt, newEnding) }) { launchFix(s, base, opt, newEnding) }) return
         launchFix(s, base, opt, newEnding)
+    }
+
+    private fun queueFix(s: com.postcog.yue2.runtime.library.SongLibrary.SavedSong, base: com.postcog.yue2.runtime.library.SongLibrary.Base,
+                         opt: EngineOptions, newEnding: Boolean) {
+        val model = ModelManifest.BACKBONES.firstOrNull { it.fileName == s.info?.backbone } ?: backbone()
+        val err = jobs.enqueue(base.request, opt, model, SongFix(base.tokens, newEnding, (System.currentTimeMillis() / 1000 % 100_000).toInt()), s.id)
+        diag.info("library.fix", if (err == null) "new version queued" else "not queued", mapOf("id" to s.id, "new_ending" to newEnding, "reason" to err))
+        a.toast(err?.let { "Not added: $it" } ?: "Added to the queue (section 4). It starts when the phone is free and cool.")
+        render()
     }
 
     private fun launchFix(s: com.postcog.yue2.runtime.library.SongLibrary.SavedSong, base: com.postcog.yue2.runtime.library.SongLibrary.Base,
@@ -811,12 +822,19 @@ class EngineSections(
     }
 
     private fun start(request: SongRequest, opt: EngineOptions) {
-        if (warnIfHot(opt.heat) { launch(request, opt) }) return
+        if (jobs.generationRunning) return enqueueNow(request, opt)
+        if (warnIfHot(opt.heat, queue = { enqueueNow(request, opt) }) { launch(request, opt) }) return
         launch(request, opt)
     }
 
-    /** Android's thermal status is moderate or worse: says so, and runs [go] if the user still wants to. */
-    private fun warnIfHot(mode: HeatMode, go: () -> Unit): Boolean {
+    private fun enqueueNow(request: SongRequest, opt: EngineOptions) {
+        val err = jobs.enqueue(request, opt, backbone())
+        a.toast(err?.let { "Not added: $it" } ?: "Added to the queue. It starts when the phone is free and cool.")
+        render()
+    }
+
+    /** Android's thermal status is moderate or worse: says so, and runs [go] if the user still wants to, or [queue] to let it wait. */
+    private fun warnIfHot(mode: HeatMode, queue: (() -> Unit)? = null, go: () -> Unit): Boolean {
         val status = if (Build.VERSION.SDK_INT >= 29) a.getSystemService(android.os.PowerManager::class.java).currentThermalStatus else 0
         if (status < android.os.PowerManager.THERMAL_STATUS_MODERATE || jobs.generationRunning) return false
         diag.info("generate.heat_warning", "the phone is hot before the start", mapOf("thermal_status" to status, "heat" to mode.wire))
@@ -825,7 +843,8 @@ class EngineSections(
             .setMessage("Android reports heat, probably from an earlier song. Waiting ten minutes or so is better for the phone. " +
                 (if (mode == HeatMode.FULL) "The heat setting is “full speed”, so it will get hotter." else "If you start now, the engine will rest along the way, so the song takes longer."))
             .setPositiveButton("Start anyway") { _, _ -> go() }
-            .setNegativeButton("Wait", null)
+            .apply { if (queue != null) setNeutralButton("Add to queue") { _, _ -> queue() } }
+            .setNegativeButton(if (queue != null) "Cancel" else "Wait", null)
             .show()
         return true
     }

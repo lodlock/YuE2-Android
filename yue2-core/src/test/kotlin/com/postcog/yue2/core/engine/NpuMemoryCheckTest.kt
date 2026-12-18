@@ -73,6 +73,12 @@ class NpuMemoryCheckTest {
         assertTrue(q5r.firstMb in 900..1300 && q5r.secondMb in 900..1300, q5r.describe())
     }
 
+    @Test fun q5UsesTheNpuBufferItWasMeasuredAt() {
+        // Y-27: the NPU buffer of Q5_K_M is larger than the size yue2.cpp loads
+        assertEquals(1405, NpuMemoryCheck.check(song, EngineOptions(30.0), q5).lmMb)
+        assertEquals(1665, NpuMemoryCheck.check(song.copy(abc = null), EngineOptions(30.0), q5).lmMb)
+    }
+
     @Test fun unknownFileUsesShare() {
         assertEquals(620, NpuMemoryCheck.lmMegabytes(1000L * 1048576))
     }
