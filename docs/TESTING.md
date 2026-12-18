@@ -137,11 +137,20 @@ Done on the phone on 2026-12-16: 1, 2, 4, New ending once (3), and opening Lyric
 3. Start a song while the phone is hot: it should ask first.
 4. While it rests the screen goes dark; a touch lights it for 20 s.
 
+## What to test (queue)
+
+1. Put two or three songs in the queue with **Add to queue**. Section 4 lists them and says what it waits for (heat status and battery temperature).
+2. Leave the phone, screen off if you like: each song should start by itself once the phone is cool, and finish.
+3. **Pause** one: the queue waits; **Continue** goes on with it, then the queue goes on.
+4. Close the app from the recent apps list while songs wait, and open it again: the queue is still there and goes on.
+
 ## What to test (tags)
 
 1. **Edit tags** on a song: change its title, fill in artist, album, track, year, genre, and add a field of your own. The list shows the new title
    and artist; **Details** shows all of them.
 2. **Save to Music** and open the copy in another music app: it should show the title, artist, album and track. Do it for an mp3, a wav and a flac song.
+   Android's own media library (which most music apps use) reads mp3 and flac tags but none in a wav, whatever their form; desktop
+   apps read the wav's tag.
 
 ## What to test (Pause button)
 

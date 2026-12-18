@@ -282,6 +282,17 @@ heard the 165.2 s song: instrumental outro, then the chorus came back at 2:42 an
     flac: Vorbis names (TITLE, ARTIST, ..., TRACKNUMBER, DATE). Writing again replaces the earlier tag, also in a wav (it threw before).
     `AudioTags.readAll` reads them back. Details shows them. Copies already saved to Music or shared keep their old tags.
   - Phone: renamed the test river song and set artist, album, track and a "Mood" field; ffprobe reads them all from the file.
+- **Thirteenth round (2026-12-17): tags in other apps, and a queue.** 117 tests pass; build 41 runs on the phone.
+  - Android's media library (what most music apps read) on "Save to Music" copies: mp3 and flac show title, artist, album, track, genre and year.
+    It read the year only from ID3v2.3 `TYER` and Vorbis `YEAR`, so those are written as well. It reads **no tags at all from a wav**, neither
+    ID3 nor RIFF INFO (probed with ffmpeg-made files); desktop apps read the wav's ID3. TESTING.md says so.
+  - **Queue**: "Add to queue" beside Generate. A queued song is a song folder with `job.json` and `job.json.queued` (`SongLibrary.queued`,
+    `newId`); `Jobs.checkQueue` starts the oldest every 30 s when nothing runs and `CoolDown.cool` (thermal none and battery at 34 °C or less),
+    or one by hand ("Start now"). A pause holds the queue until Continue or "Let the queue go on"; a queued song that cannot start holds it
+    too, with the reason shown. The keep-alive service stays while songs wait (`Jobs.keepAlive`), and a queue left from before goes on when the
+    app starts. Fix / new ending cannot be queued yet.
+  - Phone: two 20 s songs waited at simulated moderate heat, the first started 11 s after it ended, a pause held the queue for 40 s on a cool
+    phone, Continue finished it, and the second then started by itself and finished. Test songs removed afterwards.
 - **Other YuE2 apps (read for ideas, no code taken):** YuE2 Studio has nothing for a singing outro beyond its tags. YuE2-ComfyUI
   (Apache-2.0) measured that one empty bar at the end of a score cuts singing past it from 5 of 18 to 7 of 64 songs,
   and redraws single sections with the model choosing the join: useful for section regeneration. The "min tokens"

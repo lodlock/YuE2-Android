@@ -36,7 +36,7 @@ class KeepAliveService : Service() {
             wake = (getSystemService(POWER_SERVICE) as PowerManager)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "yue2:job").apply { acquire(6 * 60 * 60 * 1000L) }
         }
-        if (!jobs.busy) stopSelf()
+        if (!jobs.keepAlive) stopSelf()
         return START_NOT_STICKY
     }
 
@@ -62,12 +62,12 @@ class KeepAliveService : Service() {
         }
 
         fun update(context: Context, jobs: Jobs) {
-            if (!jobs.busy) return
+            if (!jobs.keepAlive) return
             context.getSystemService(NotificationManager::class.java).notify(ID, notification(context, jobs))
         }
 
         fun stopIfIdle(context: Context, jobs: Jobs) {
-            if (!jobs.busy) context.stopService(Intent(context, KeepAliveService::class.java))
+            if (!jobs.keepAlive) context.stopService(Intent(context, KeepAliveService::class.java))
         }
 
         private fun notification(context: Context, jobs: Jobs): Notification {

@@ -38,3 +38,11 @@ public class HeatGovernor(private val mode: HeatMode) {
         private const val SEVERE = 3
     }
 }
+
+/** When a queued song may start: Android reports no heat and the battery has cooled (a cool phone measured 27 °C, after a song 35 to 40 °C). */
+public object CoolDown {
+    public const val BATTERY_C: Double = 34.0
+
+    /** [status] is Android's thermal status (0 none), [batteryC] the battery temperature, NaN when unknown. */
+    public fun cool(status: Int, batteryC: Double): Boolean = status <= 0 && (batteryC.isNaN() || batteryC <= BATTERY_C)
+}

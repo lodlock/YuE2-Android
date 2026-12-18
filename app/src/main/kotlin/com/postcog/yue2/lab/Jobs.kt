@@ -8,6 +8,7 @@ import android.provider.OpenableColumns
 import com.postcog.yue2.core.diag.Diagnostics
 import com.postcog.yue2.core.engine.EngineOptions
 import com.postcog.yue2.core.engine.EngineProgress
+import com.postcog.yue2.core.engine.CoolDown
 import com.postcog.yue2.core.engine.HeatMode
 import com.postcog.yue2.core.engine.SongFix
 import com.postcog.yue2.core.models.ModelAsset
@@ -133,7 +134,7 @@ class Jobs(private val app: LabApp, private val diag: Diagnostics) {
         if (transferRunning) return "wait for the model transfer to finish"
         if (!installer.installed(backbone)) return "${backbone.fileName} is not installed and verified"
         if (!installer.installed(vae)) return "${vae.fileName} is not installed and verified"
-        val stamp = resume ?: SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+        val stamp = resume ?: library.newId()
         if (!speedTest) try {
             library.openJob(stamp, SongLibrary.Job(request, options, backbone.id, fix, versionOf))
         } catch (e: Exception) {
@@ -161,6 +162,8 @@ class Jobs(private val app: LabApp, private val diag: Diagnostics) {
             override fun onFinished(result: EngineResult) {
                 val paused = generation?.paused == true && result.stage == "cancelled"
                 generation = generation?.copy(stage = if (result.ok) "done" else "failed", result = result, paused = paused)
+                if (paused) queueHeld = true
+                main.post { checkQueue() }
                 try {
                     if (result.ok) library.record(stamp, SongLibrary.Info(
                         title = if (speedTest) "Speed test" else (if (fix == null) "" else if (fix.newEnding) "New ending: " else "Fixed: ") + request.style.trim().take(48), seconds = result.seconds,
@@ -185,9 +188,95 @@ class Jobs(private val app: LabApp, private val diag: Diagnostics) {
         return null
     }
 
+    // ---- Queue ------------------------------------------------------------------------------
+
+    /** Set by a pause, so the next song does not start while the user needs the phone. */
+    @Volatile var queueHeld = false
+        private set
+    /** Why the last queued song could not start, or null. */
+    var queueNote: String? = null
+        private set
+    private val queueTick = Runnable { checkQueue() }
+
+    /** Songs in the queue waiting to start, and not held. */
+    val waiting get() = !queueHeld && library.queued().isNotEmpty()
+    /** The keep-alive service stays while anything runs or waits. */
+    val keepAlive get() = busy || waiting
+
+    /** Android's thermal status (0 none) and the battery temperature in °C (NaN when unknown). */
+    fun heatNow(): Pair<Int, Double> {
+        val status = if (android.os.Build.VERSION.SDK_INT >= 29) app.getSystemService(android.os.PowerManager::class.java).currentThermalStatus else 0
+        val battery = app.registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
+            ?.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)?.takeIf { it != Int.MIN_VALUE }?.let { it / 10.0 } ?: Double.NaN
+        return status to battery
+    }
+
+    /** Puts a song in the queue; it starts when no other job runs and the phone is cool ([CoolDown]). */
+    fun enqueue(request: SongRequest, options: EngineOptions, backbone: ModelAsset, fix: SongFix? = null, versionOf: String? = null): String? {
+        if (!installer.installed(backbone)) return "${backbone.fileName} is not installed and verified"
+        if (!installer.installed(ModelManifest.VAE_F32)) return "${ModelManifest.VAE_F32.fileName} is not installed and verified"
+        val id = try {
+            library.newId().also { library.openJob(it, SongLibrary.Job(request, options, backbone.id, fix, versionOf), queued = true) }
+        } catch (e: Exception) {
+            return "the song's folder cannot be written (${e.javaClass.simpleName})"
+        }
+        diag.info("queue.add", "song queued", mapOf("id" to id, "queued" to library.queued().size, "fix" to (fix != null)))
+        queueHeld = false
+        queueNote = null
+        KeepAliveService.start(app, this)
+        checkQueue()
+        changed()
+        return null
+    }
+
+    fun removeQueued(id: String) {
+        library.closeJob(id)
+        diag.info("queue.remove", "song taken out of the queue", mapOf("id" to id))
+        changed()
+        KeepAliveService.stopIfIdle(app, this)
+    }
+
+    /** Lets the queue go on after a pause, or holds it. */
+    fun holdQueue(hold: Boolean) {
+        queueHeld = hold
+        if (!hold) { queueNote = null; KeepAliveService.start(app, this); checkQueue() }
+        changed()
+        KeepAliveService.stopIfIdle(app, this)
+    }
+
+    /**
+     * Starts the next queued song when nothing runs and the phone is cool, or [now] at once whatever the heat; looks again every
+     * 30 s while songs wait.
+     */
+    fun checkQueue(now: String? = null) {
+        main.removeCallbacks(queueTick)
+        val queue = library.queued()
+        if (queue.isEmpty()) return
+        val (status, battery) = heatNow()
+        if (!busy && (now != null || (!queueHeld && CoolDown.cool(status, battery)))) {
+            val (id, job) = queue.firstOrNull { it.first == now } ?: queue.first()
+            diag.info("queue.start", if (now != null) "queued song started by hand" else "the phone is cool: next queued song",
+                mapOf("id" to id, "thermal_status" to status, "battery_c" to battery, "left" to queue.size - 1))
+            val model = ModelManifest.BACKBONES.firstOrNull { it.id == job.backbone }
+            val err = if (model == null) "its model is unknown" else
+                generate(job.request, job.options, model, ModelManifest.VAE_F32, fix = job.fix, versionOf = job.versionOf, resume = id)
+            if (err != null) {
+                // Not a loop of failures: the queue waits for the user
+                queueHeld = true
+                queueNote = err
+                diag.warn("queue.start", "queued song did not start", mapOf("id" to id, "reason" to err))
+            } else {
+                queueHeld = false
+            }
+            changed()
+        }
+        if (library.queued().isNotEmpty()) main.postDelayed(queueTick, 30_000)
+    }
+
     /** Goes on with an unfinished song from its last checkpoint, under today's [heat] setting. */
     fun resume(id: String, heat: HeatMode): String? {
         val song = library.unfinished().firstOrNull { it.id == id } ?: return "this song can no longer be continued"
+        queueHeld = false
         val model = ModelManifest.BACKBONES.firstOrNull { it.id == song.job.backbone } ?: return "its model is unknown"
         diag.info("library.resume", "continuing an unfinished song", mapOf("id" to id, "music_s" to song.musicSeconds,
             "music_done" to song.musicDone, "sound_steps" to song.soundSteps))
@@ -283,6 +372,11 @@ class Jobs(private val app: LabApp, private val diag: Diagnostics) {
         KeepAliveService.stopIfIdle(app, this)
     }
 
+    init {
+        // A queue left from before the app was closed goes on
+        main.post { if (waiting) { KeepAliveService.start(app, this); checkQueue() } }
+    }
+
     /** One line for the keep-alive notification. */
     fun statusLine(): String = when {
         generationRunning -> generation?.let { g ->
@@ -291,6 +385,7 @@ class Jobs(private val app: LabApp, private val diag: Diagnostics) {
         transferRunning -> transfer?.let { t ->
             t.label + if (t.total > 0) " ${t.done * 100 / t.total}%" else ""
         } ?: "Transferring"
+        waiting -> "${library.queued().size} song(s) in the queue, waiting for the phone to cool"
         else -> "Idle"
     }
 

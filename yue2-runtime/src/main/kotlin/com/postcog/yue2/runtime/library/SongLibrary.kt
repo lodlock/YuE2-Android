@@ -66,7 +66,8 @@ public class SongLibrary(private val root: File) {
     /** How far an unfinished song got: [musicSeconds] of music written, [soundSteps] flow steps done. */
     public data class UnfinishedSong(val id: String, val job: Job, val musicSeconds: Double, val musicDone: Boolean, val soundSteps: Int)
 
-    public fun openJob(id: String, job: Job) {
+    /** Writes the job's file; [queued] marks a song that waits for its turn ([queued]) and has not started. */
+    public fun openJob(id: String, job: Job, queued: Boolean = false) {
         val dir = folder(id).apply { mkdirs() }
         val o = job.options
         val json = JSONObject()
@@ -80,6 +81,20 @@ public class SongLibrary(private val root: File) {
         val temp = dir.resolve("$JOB.tmp")
         temp.writeText(json.toString())
         check(temp.renameTo(dir.resolve(JOB))) { "cannot write the job file" }
+        if (queued) dir.resolve(QUEUED).writeText("") else dir.resolve(QUEUED).delete()
+    }
+
+    /** Songs waiting in the queue, in the order they were added. */
+    public fun queued(): List<Pair<String, Job>> = root.listFiles { f -> f.isDirectory && ID.matches(f.name) && f.resolve(QUEUED).isFile }.orEmpty()
+        .sortedBy { it.name }.mapNotNull { dir -> readJob(dir)?.let { dir.name to it } }
+
+    /** A folder name for a new song that no other song has; the folder is made at once. */
+    @Synchronized
+    public fun newId(now: Long = System.currentTimeMillis()): String {
+        val format = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US)
+        var t = now
+        while (root.resolve(format.format(java.util.Date(t))).exists()) t += 1000
+        return format.format(java.util.Date(t)).also { root.resolve(it).mkdirs() }
     }
 
     /** The job is over for good: removes its job file and checkpoints, and the folder if nothing else is in it. */
@@ -96,6 +111,7 @@ public class SongLibrary(private val root: File) {
     /** Songs whose job was paused, cancelled, failed, or lost its process, newest first. Before the first checkpoint nothing is made yet. */
     public fun unfinished(): List<UnfinishedSong> = root.listFiles { f -> f.isDirectory && ID.matches(f.name) }.orEmpty()
         .sortedByDescending { it.name }
+        .filterNot { it.resolve(QUEUED).isFile }
         .mapNotNull { dir ->
             val job = readJob(dir) ?: return@mapNotNull null
             val music = dir.resolve("song.music.ckpt")
@@ -262,6 +278,7 @@ public class SongLibrary(private val root: File) {
         val AUDIO = listOf("flac", "wav", "mp3")
         val CHECKPOINTS = listOf("score", "music", "sound")
         const val JOB = "job.json"
+        const val QUEUED = "job.json.queued" // closeJob removes it with the job
         const val INFO = "info.json"
         const val REPLAY = "song.json"
     }
