@@ -167,6 +167,8 @@ class Jobs(private val app: LabApp, private val diag: Diagnostics) {
                         backbone = backbone.fileName, device = result.device.orEmpty(), steps = options.steps,
                         endedItself = !result.truncated, speedTest = speedTest,
                         faults = result.faults, faultsFixed = result.faultsFixed, versionOf = versionOf,
+                        scoreGenerated = result.scoreGenerated, madeInSeconds = (SystemClock.elapsedRealtime() - started) / 1000.0,
+                        restedSeconds = result.restedSeconds,
                     ))
                     // Anything else that stopped with a checkpoint stays as an unfinished song
                     if (result.ok || speedTest || result.stage == "nothing_to_fix" || !(paused || library.hasCheckpoint(stamp))) library.closeJob(stamp)

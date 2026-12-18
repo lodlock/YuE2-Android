@@ -174,7 +174,7 @@ Not yet run on a phone.
 Every finished song is kept in section 5, **My songs**, until you delete it.
 
 1. **Play / stop**, **Share** and **Delete** work on any song in the list, not only the latest.
-2. **Use as base** loads that song's style, lyrics, score and seed back into section 2, after asking.
+2. **Use in app** loads that song's style, lyrics, score, mode and seed into section 2, and its length, flow steps and model into section 4, after asking. **Details** shows all of it, with Copy, Share and Play.
 3. **Save to Music** copies the song to Music/YuE2 Lab. Do this for songs you want to keep if you
    ever uninstall the app, because uninstalling removes the list.
 

@@ -211,8 +211,8 @@ class EngineSections(
         scoreRow = a.row(a.button("Show score (ABC)") { jobs.generation?.result?.score?.let(::showScore) }).also { col.addView(it) }
 
         col.addView(a.heading("5. My songs"))
-        col.addView(a.note("Every finished song is kept here until you delete it. “Use as base” loads its style, lyrics, " +
-            "score and seed back into section 2. “Lyrics” shows the words it was given and “Score” the ABC it was sung from, yours or the one the model wrote; " +
+        col.addView(a.note("Every finished song is kept here until you delete it. “Details” shows everything it was made from: style, lyrics, score, " +
+            "seed, model and settings. “Use in app” loads them back into sections 2 and 4, so Generate makes it again, or a variation if you change something. “Lyrics” shows the words it was given and “Score” the ABC it was sung from, yours or the one the model wrote; " +
             "for a song made without a score it offers to write one down from the audio. “Fix / new ending” makes another version of a song that has a score and " +
             "keeps this one. Each audio file carries its lyrics, score, seed and settings, so " +
             "“Song file made here” in section 2 can load them back; whoever you share it with can read them too. Uninstalling the app removes these songs; “Save to Music” makes a copy that stays."))
@@ -359,7 +359,8 @@ class EngineSections(
             })
             libraryCol.addView(a.row(
                 a.button("Play / stop") { a.player.toggle(s.audio) },
-                a.button("Use as base") { useAsBase(s.id) },
+                a.button("Details") { showDetails(s) },
+                a.button("Use in app") { useAsBase(s.id) },
                 a.button("Score") {
                     val score = s.score
                     if (score != null) showScore(score) else offerTranscription(s.audio)
@@ -445,7 +446,8 @@ class EngineSections(
         }
     }
 
-    private fun showText(title: String, body: String, wrap: Boolean, onShare: () -> Unit, vararg extra: View, onUse: () -> Unit) {
+    private fun showText(title: String, body: String, wrap: Boolean, onShare: () -> Unit, vararg extra: View,
+                         useLabel: String = "Use in section 2", onUse: () -> Unit) {
         val text = a.output().apply { text = body; setHorizontallyScrolling(!wrap) }
         val buttons = a.row(
             a.button("Copy") {
@@ -464,7 +466,7 @@ class EngineSections(
                 addView(buttons)
                 addView(android.widget.ScrollView(a).apply { addView(text) })
             })
-            .setPositiveButton("Use in section 2") { _, _ -> onUse() }
+            .setPositiveButton(useLabel) { _, _ -> onUse() }
             .setNegativeButton("Close", null)
             .show()
     }
@@ -536,15 +538,33 @@ class EngineSections(
         render()
     }
 
+    private fun showDetails(s: com.postcog.yue2.runtime.library.SongLibrary.SavedSong) {
+        val details = com.postcog.yue2.runtime.library.SongDetails.of(s.id, s.info, jobs.library.base(s.id), s.audio.extension)
+        val text = com.postcog.yue2.runtime.library.SongDetails.text(details)
+        diag.info("library.details", "song details shown", mapOf("id" to s.id, "items" to details.size))
+        val play = a.button("Play / stop") { a.player.toggle(s.audio) }
+        val score = jobs.library.base(s.id)?.request?.abc
+        showText("Song details", text, wrap = true, onShare = {
+            a.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, text)
+            }, "Song details"))
+        }, play, *(if (score != null) arrayOf(a.button("Play melody") { a.playMelody(score) }) else emptyArray()),
+            useLabel = "Use in app") { useAsBase(s.id) }
+    }
+
     private fun useAsBase(id: String) {
         val base = jobs.library.base(id) ?: return a.toast("This song's inputs were not stored.")
+        val info = jobs.library.list().firstOrNull { it.id == id }?.info
         android.app.AlertDialog.Builder(a)
-            .setMessage("Replace the style, lyrics, score and seed in section 2 with this song's?")
+            .setMessage("Replace the style, lyrics, score, mode and seed in section 2, and the length, flow steps and model in section 4, with this song's?")
             .setPositiveButton("Replace") { _, _ ->
                 loadSong(base.request)
                 base.durationSeconds?.let { durationIn.setText(ceil(it).toInt().toString()) }
+                info?.steps?.takeIf { it > 0 }?.let { stepsIn.setText(it.toString()) }
+                ModelManifest.BACKBONES.indexOfFirst { it.fileName == info?.backbone }.takeIf { it >= 0 }?.let { backboneSpinner.setSelection(it) }
                 diag.info("library.base", "song loaded as base", mapOf("id" to id))
-                a.toast("Loaded into section 2. Change what you like, then Generate.")
+                a.toast("Loaded into sections 2 and 4. Generate makes it again; change something for a variation.")
             }
             .setNegativeButton("Cancel", null)
             .show()

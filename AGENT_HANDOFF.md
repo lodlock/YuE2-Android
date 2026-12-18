@@ -268,6 +268,13 @@ heard the 165.2 s song: instrumental outro, then the chorus came back at 2:42 an
     14 and 2 to finished songs. Not yet on the phone: a pause while the model loads or writes music (host-tested, and a force-close in the music
     works on the phone). Found and fixed after build 36: while a continued song ran, "My songs" still showed its old Continue button
     (it only answered "already being generated").
+- **Eleventh round (2026-12-17): song details (owner's request).** 112 tests pass; build 38 runs on the phone.
+  - "Details" on each song in "My songs": title, date, how long it took and rested, the song it is a version of, length and ending, asked length, format,
+    problems found, model, device, flow steps, seed, mode, where the score came from, then the style prompt, lyrics and score in full
+    (`SongDetails`, runtime). Copy, Share (as text), Play, Play melody, and "Use in app".
+  - "Use in app" (was "Use as base") now also sets the asked length, flow steps and model, so Generate makes the song again.
+  - New in `info.json` for new songs: `score_generated`, `made_in_s`, `rested_s`; older songs show what is known.
+  - Checked on the phone with the test river song: the view, and Use in app filling sections 2 and 4.
 - **Other YuE2 apps (read for ideas, no code taken):** YuE2 Studio has nothing for a singing outro beyond its tags. YuE2-ComfyUI
   (Apache-2.0) measured that one empty bar at the end of a score cuts singing past it from 5 of 18 to 7 of 64 songs,
   and redraws single sections with the model choosing the join: useful for section regeneration. The "min tokens"
