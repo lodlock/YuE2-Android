@@ -40,7 +40,7 @@ public data class SongTags(
             Field("Composer", "TCOM", "COMPOSER") { it.composer },
             Field("Comment", "COMM", "COMMENT") { it.comment },
         )
-        private val RESERVED = FIELDS.map { it.vorbis } + listOf("LYRICS", "UNSYNCEDLYRICS", AudioTags.KEY)
+        private val RESERVED = FIELDS.map { it.vorbis } + listOf("LYRICS", "UNSYNCEDLYRICS", "YEAR", AudioTags.KEY)
         private val KEY_CHARS = Regex("[A-Za-z0-9 _.-]{1,40}")
 
         /** A field name of the user's own: 1 to 40 letters, digits, spaces, `_`, `.` or `-`, and not a standard field. */
@@ -57,6 +57,7 @@ public data class SongTags(
 public object AudioTags {
     public const val KEY: String = "YUE2_RECIPE"
     private const val MAX_TAG = 4 shl 20
+    private val YEAR = Regex("\\b\\d{4}\\b")
 
     public fun write(file: File, title: String, lyrics: String, recipe: String): Unit = write(file, SongTags(title), lyrics, recipe)
 
@@ -116,6 +117,8 @@ public object AudioTags {
         for ((field, value) in tags.filled()) {
             if (field.id3 == "COMM") frame("COMM", utf8, "und".toByteArray(), end, value.toByteArray())
             else frame(field.id3, utf8, value.toByteArray())
+            // Android's media library reads the year only from ID3v2.3's TYER, so it goes in that frame too
+            if (field.id3 == "TDRC") YEAR.find(value)?.let { frame("TYER", utf8, it.value.toByteArray()) }
         }
         if (lyrics.isNotBlank()) frame("USLT", utf8, "und".toByteArray(), end, lyrics.toByteArray())
         for ((key, value) in tags.custom) if (SongTags.validKey(key)) frame("TXXX", utf8, key.toByteArray(), end, value.toByteArray())
@@ -222,6 +225,8 @@ public object AudioTags {
 
     private fun vorbis(tags: SongTags, lyrics: String, recipe: String): ByteArray {
         val lines = (tags.filled().map { (field, value) -> "${field.vorbis}=$value" } +
+            // and in a flac only from YEAR
+            listOfNotNull(YEAR.find(tags.year)?.let { "YEAR=${it.value}" }) +
             listOfNotNull(lyrics.takeIf { it.isNotBlank() }?.let { "LYRICS=$it" }) +
             tags.custom.filterKeys(SongTags::validKey).map { (key, value) -> "$key=$value" } + "$KEY=$recipe").map { it.toByteArray() }
         val vendor = "YuE2-Android".toByteArray()
@@ -260,7 +265,7 @@ public object AudioTags {
                 repeat(le(at).also { at += 4 }) {
                     val line = String(data, at + 4, le(at), Charsets.UTF_8)
                     val eq = line.indexOf('=')
-                    if (eq > 0) out[line.substring(0, eq).let { k -> if (SongTags.validKey(k)) k else k.uppercase() }] = line.substring(eq + 1)
+                    if (eq > 0 && !line.startsWith("YEAR=")) out[line.substring(0, eq).let { k -> if (SongTags.validKey(k)) k else k.uppercase() }] = line.substring(eq + 1)
                     at += 4 + le(at)
                 }
                 return out

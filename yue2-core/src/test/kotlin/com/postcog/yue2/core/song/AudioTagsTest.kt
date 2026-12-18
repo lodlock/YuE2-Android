@@ -87,6 +87,6 @@ class SongTagsTest {
 
     @Test fun ownFieldNamesMayNotPassForStandardOnes() {
         for (ok in listOf("Mood", "Session-2", "my.key", "A b")) assertTrue(SongTags.validKey(ok), ok)
-        for (bad in listOf("", "title", "Artist", "LYRICS", AudioTags.KEY, "a=b", " lead", "x".repeat(41), "é")) assertTrue(!SongTags.validKey(bad), bad)
+        for (bad in listOf("", "year", "title", "Artist", "LYRICS", AudioTags.KEY, "a=b", " lead", "x".repeat(41), "é")) assertTrue(!SongTags.validKey(bad), bad)
     }
 }

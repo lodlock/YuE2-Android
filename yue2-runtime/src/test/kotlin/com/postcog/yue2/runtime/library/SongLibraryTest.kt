@@ -140,6 +140,21 @@ class SongLibraryTest {
         assertEquals(id, lib.list().single().id)
     }
 
+    @Test fun queuedSongsWaitInOrderAndAreNotUnfinished() {
+        val job = SongLibrary.Job(SongRequest("s", "l"), EngineOptions(30.0), "b", null, null)
+        val a = lib.newId(0); val b = lib.newId(0)
+        assertTrue(a < b)
+        lib.openJob(b, job, queued = true); lib.openJob(a, job, queued = true)
+        assertEquals(listOf(a, b), lib.queued().map { it.first })
+        assertTrue(lib.unfinished().isEmpty())
+        lib.openJob(a, job) // it starts
+        assertEquals(listOf(b), lib.queued().map { it.first })
+        assertEquals(listOf(a), lib.unfinished().map { it.id })
+        lib.closeJob(b)
+        assertTrue(lib.queued().isEmpty())
+        assertFalse(root.resolve(b).exists())
+    }
+
     @Test fun aJobWithoutInputsOfItsOwnRoundTrips() {
         val job = SongLibrary.Job(SongRequest("s", "l"), EngineOptions(30.0), "b", null, null)
         lib.openJob("20261215-010000", job)

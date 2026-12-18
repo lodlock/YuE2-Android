@@ -19,6 +19,7 @@ import androidx.core.content.FileProvider
 import com.postcog.yue2.core.abc.AbcException
 import com.postcog.yue2.core.abc.NativeAbc
 import com.postcog.yue2.core.engine.ComputeDevice
+import com.postcog.yue2.core.engine.CoolDown
 import com.postcog.yue2.core.engine.EndingPlan
 import com.postcog.yue2.core.engine.FaultMode
 import com.postcog.yue2.core.engine.HeatMode
@@ -72,6 +73,9 @@ class EngineSections(
     private lateinit var estimateOut: TextView
     private lateinit var progress: ProgressBar
     private lateinit var pauseButton: android.widget.Button
+    private lateinit var queueCol: LinearLayout
+    private lateinit var queueOut: TextView
+    private var queueShown: List<String>? = null
     private lateinit var genOut: TextView
     private lateinit var linesOut: TextView
     private lateinit var resultRow: View
@@ -191,10 +195,16 @@ class EngineSections(
             "back to an earlier chorus. Needs a duration longer than the score; “Use score length” sets one."))
         col.addView(a.row(
             a.button("Generate") { generate() },
+            a.button("Add to queue") { generate(queue = true) },
             a.button("Pause") { pauseOrContinue() }.also { pauseButton = it },
             a.button("Quick speed test") { speedTest() },
             a.button("Cancel") { jobs.cancelGeneration() },
         ))
+        col.addView(a.note("Add to queue: the song waits its turn and starts by itself when no other song runs and the phone is cool " +
+            "(Android reports no heat and the battery is at ${CoolDown.BATTERY_C.toInt()} °C or less). Keep the phone on; you can " +
+            "use other apps. A pause holds the queue until you continue."))
+        queueOut = a.note("").also { col.addView(it) }
+        queueCol = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }.also { col.addView(it) }
         col.addView(a.note("Pause stops the song after the step it is in (up to about 20 s) and frees the phone's memory and the NPU for other apps. " +
             "You can close the app; “Continue” goes on later. What is written stays, though the rest can turn out a little differently than it " +
             "would have without the pause."))
@@ -285,7 +295,7 @@ class EngineSections(
         else a.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         // Keeps the clock going while a hot phone pauses and no line arrives
         genOut.removeCallbacks(tick)
-        if (running) genOut.postDelayed(tick, 1000)
+        if (running) genOut.postDelayed(tick, 1000) else if (jobs.library.queued().isNotEmpty()) genOut.postDelayed(tick, 10_000)
         dim(running && g?.heat != null && SystemClock.elapsedRealtime() - touchedAt > LIT_MS)
         progress.progress = ((g?.fraction ?: 0.0) * 1000).toInt()
         progress.isIndeterminate = running && g?.fraction == null
@@ -317,6 +327,7 @@ class EngineSections(
         resultRow.visibility = if (done?.audio != null) View.VISIBLE else View.GONE
         scoreRow.visibility = if (done?.score != null) View.VISIBLE else View.GONE
         // While a song runs the list is left alone, except that an unfinished song it was continued from leaves it
+        renderQueue()
         if (!running || libraryShown.orEmpty().any { ' ' in it }) renderLibrary()
     }
 
@@ -375,6 +386,34 @@ class EngineSections(
         }
         if (songs.size > LIBRARY_FIRST) libraryCol.addView(a.button(
             if (libraryAll) "Show fewer" else "Show all ${songs.size} songs") { libraryAll = !libraryAll; renderLibrary(force = true) })
+    }
+
+    private fun renderQueue() {
+        val queue = jobs.library.queued()
+        val (status, battery) = jobs.heatNow()
+        val heat = "now: ${THERMAL.getOrElse(status) { "status $status" }}" + (if (battery.isNaN()) "" else ", battery %.1f °C".format(battery))
+        queueOut.text = when {
+            queue.isEmpty() -> "The queue is empty."
+            jobs.queueNote != null -> "⏸ The queue stopped: ${jobs.queueNote}. Remove that song or tap “Start now”."
+            jobs.queueHeld -> "⏸ The queue is on hold since the pause ($heat)."
+            jobs.generationRunning -> "🕒 ${queue.size} in the queue: the next starts after this song, once the phone is cool."
+            else -> "🕒 ${queue.size} in the queue, waiting for the phone to cool ($heat)."
+        }
+        val ids = queue.map { it.first } + listOf(jobs.queueHeld.toString())
+        if (ids == queueShown) return
+        queueShown = ids
+        queueCol.removeAllViews()
+        queue.forEachIndexed { i, (id, job) ->
+            val sec = job.options.durationSeconds.toInt()
+            val fix = job.fix
+            queueCol.addView(a.note("${i + 1}. ${job.request.style.trim().take(48)} · up to %d:%02d".format(sec / 60, sec % 60) +
+                (if (fix != null) (if (fix.newEnding) " · new ending" else " · fix") else "")))
+            queueCol.addView(a.row(
+                a.button("Start now") { if (!warnIfHot(heat()) { jobs.checkQueue(now = id) }) jobs.checkQueue(now = id); render() },
+                a.button("Remove") { jobs.removeQueued(id); render() },
+            ))
+        }
+        if (queue.isNotEmpty() && jobs.queueHeld) queueCol.addView(a.button("Let the queue go on") { jobs.holdQueue(false); render() })
     }
 
     private fun dateOf(id: String) = "${id.substring(0, 4)}-${id.substring(4, 6)}-${id.substring(6, 8)} ${id.substring(9, 11)}:${id.substring(11, 13)}"
@@ -726,7 +765,7 @@ class EngineSections(
         return req
     }
 
-    private fun generate() {
+    private fun generate(queue: Boolean = false) {
         val result = preflight()
         if (!result.ok || result.request == null) {
             genOut.text = "❌ The song is not ready: tap “Check song” in section 2."
@@ -735,6 +774,14 @@ class EngineSections(
         }
         val opt = options() ?: return
         estimate()
+        if (queue) {
+            val err = jobs.enqueue(result.request!!, opt, backbone())
+            diag.info("generate.queue", if (err == null) "added to the queue" else "not added", mapOf("reason" to err))
+            a.toast(err?.let { "Not added: $it" } ?: "Added to the queue. It starts when the phone is cool.")
+            askNotifications()
+            render()
+            return
+        }
         if (opt.device != ComputeDevice.CPU && opt.powerMode == NpuPowerMode.BURST &&
             opt.durationSeconds >= LONG_SONG_S && charging()) {
             diag.info("generate.heat_warning", "long song on burst while charging", mapOf("duration_s" to opt.durationSeconds))
@@ -844,6 +891,7 @@ class EngineSections(
         const val LONG_SONG_S = 90.0
         /** How long a touch keeps the screen lit while the engine rests. */
         const val LIT_MS = 20_000L
+        val THERMAL = listOf("no heat", "light", "moderate", "severe", "critical", "emergency", "shutdown")
         /** Songs listed before "Show all". */
         const val LIBRARY_FIRST = 8
     }
