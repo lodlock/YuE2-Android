@@ -10,11 +10,12 @@ import kotlin.math.ceil
  * (max_vmem). On the OnePlus 15 (SM8850, Hexagon v81) it reported 3,347,095,552 bytes, 3,192 MiB.
  * The semantic stage holds the most at once: the language-model half of the backbone plus its KV
  * cache. Estimates, in MiB as yue2.cpp logs them:
- *  - LM weights: for the manifest's backbones, the size yue2.cpp loads (its docs/ARCHITECTURE.md
- *    table; Q5_K_M 1,542.4 and Q8_0 2,195.1 were also measured on the phone), less the LM head
- *    rows the engine leaves out when the model does not write its own score (patch
- *    yue2-lm-head-window: 32,769 of 184,704 rows kept); for any other file, [LM_SHARE_OF_FILE] of
- *    it with the full head (the file also holds the NAR half);
+ *  - LM weights: for the manifest's backbones, the NPU buffer ggml-hexagon allocates for them, with the full LM head
+ *    or with only the music-token rows the engine keeps when the model does not write its own score (patch
+ *    yue2-lm-head-window: 32,769 of 184,704 rows). That is more than yue2.cpp's loaded size for the K-quants
+ *    (Y-27: Q5_K_M 1,664.3 and 1,404.7 MiB on the phone against 1,542.4 loaded); Q8_0 has no gap (2,195.1).
+ *    Q6_K is not measured: its loaded sizes are raised by the Q5_K_M gap (8%). For any other file,
+ *    [LM_SHARE_OF_FILE] of it with the full head (the file also holds the NAR half);
  *  - KV cache: [EngineRequest.kvMegabytes] per set times [EngineRequest.kvSets];
  *  - [MARGIN_MB] for the compute buffers (the Q8_0 167 s run fitted with 3,091 MiB of weights
  *    and cache, so they need less than ~100 MiB).
@@ -49,13 +50,13 @@ public object NpuMemoryCheck {
     }
 
     /**
-     * AR-half weights yue2.cpp loads with the full head, and the MiB saved when only the
-     * music-token rows of the head are loaded, by backbone file size (the manifest's three). The
-     * head is q6_K in Q5_K_M and Q6_K (1,680 bytes a row), q8_0 in Q8_0 (2,176 bytes a row).
+     * NPU buffer of the AR half with the full head, and the MiB saved when only the music-token rows of the head are
+     * loaded, by backbone file size (the manifest's three). Q5_K_M: 1,664.3 and 1,404.7 measured (build 16 and 21);
+     * Q6_K: yue2.cpp's 1,695 and 243 times 1.08; Q8_0: 2,195.1 measured, 315 saved by the head's q8_0 rows.
      */
     private val KNOWN_LM_MB: Map<Long, Pair<Int, Int>> = mapOf(
-        2_622_936_832L to (1543 to 243), // Q5_K_M
-        2_943_331_072L to (1695 to 243), // Q6_K
+        2_622_936_832L to (1665 to 260), // Q5_K_M
+        2_943_331_072L to (1831 to 263), // Q6_K, estimated
         3_810_232_064L to (2196 to 315), // Q8_0
     )
 

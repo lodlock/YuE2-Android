@@ -293,6 +293,11 @@ heard the 165.2 s song: instrumental outro, then the chorus came back at 2:42 an
     app starts. Fix / new ending cannot be queued yet.
   - Phone: two 20 s songs waited at simulated moderate heat, the first started 11 s after it ended, a pause held the queue for 40 s on a cool
     phone, Continue finished it, and the second then started by itself and finished. Test songs removed afterwards.
+- **Fourteenth round (2026-12-18, no phone): fixes can be queued; Y-27.** 118 tests pass; build 42 built, **not run on a phone**.
+  - "Fix / new ending" goes into the queue when a song runs or others wait; Generate while a song runs queues too. The "phone is hot" question
+    now offers "Add to queue" beside "Start anyway".
+  - Y-27: `NpuMemoryCheck` counts the NPU buffers measured for Q5_K_M (1,665 MB full head, 1,405 MB music rows) instead of the loaded size
+    (1,543 / 1,300). Q6_K is raised by the same 8% and is still unmeasured; measure it when someone uses Q6_K.
 - **Other YuE2 apps (read for ideas, no code taken):** YuE2 Studio has nothing for a singing outro beyond its tags. YuE2-ComfyUI
   (Apache-2.0) measured that one empty bar at the end of a score cuts singing past it from 5 of 18 to 7 of 64 songs,
   and redraws single sections with the model choosing the join: useful for section regeneration. The "min tokens"
@@ -349,7 +354,7 @@ only then ends properly. The owner listened to the 190 s song: it sounds good, b
 1. (Done: the owner confirmed the second song rendered in one piece, seventh round.) On the phone, when cool:
    Fix on a song with a model-written score (and see the eighth round for what is left on heat).
 2. A queue that starts the next song when the phone is cool. (Keeping a cancelled song's work: done, ninth round; hearing only the part made so far is not.)
-3. Y-26 (one and two sessions give different audio), Y-27 (pre-flight under-counts Q5_K_M), Y-22
+3. Y-26 (one and two sessions give different audio), Y-22
    (VAE ops on the CPU for long songs). Replace the 256 MB split working-space guess.
 4. Later: regenerate only a section of a saved song (yue2.cpp's `source_tokens` continuation; every
    saved song keeps its tokens), BF16 backbone, OpenCL comparison, ADPF hints.
