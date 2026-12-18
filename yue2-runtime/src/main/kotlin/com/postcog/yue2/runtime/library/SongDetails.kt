@@ -11,6 +11,10 @@ public object SongDetails {
         val out = mutableListOf<Pair<String, String>>()
         fun add(label: String, value: String?) { if (!value.isNullOrBlank()) out += label to value }
         add("Title", info?.title)
+        info?.tags?.let { t ->
+            t.filled().forEach { (field, value) -> add(field.label, value) }
+            t.custom.forEach { (k, v) -> add(k, v) }
+        }
         add("Made", date(id) + (info?.madeInSeconds?.let { " in ${time(it)}" } ?: "") +
             (info?.restedSeconds?.takeIf { it >= 1 }?.let { ", with ${time(it)} of rest for heat" } ?: ""))
         add("New version of", info?.versionOf?.let(::date))

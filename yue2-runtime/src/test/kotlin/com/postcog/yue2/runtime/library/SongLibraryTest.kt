@@ -11,6 +11,7 @@ import com.postcog.yue2.core.engine.SongFix
 import com.postcog.yue2.core.protocol.Cot
 import com.postcog.yue2.core.protocol.SongRequest
 import com.postcog.yue2.core.song.AudioTags
+import com.postcog.yue2.core.song.SongTags
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -93,6 +94,21 @@ class SongLibraryTest {
         lib.closeJob("20261215-040000"); lib.closeJob("20261215-020000")
         assertFalse(root.resolve("20261215-040000").exists())
         assertTrue(root.resolve("20261215-020000").exists())
+    }
+
+    @Test fun renamingWritesTheRecordAndTheFile() {
+        song("20261215-010000", json = """{"style":"folk","lyrics":"[Verse]\nl","abc":"X:1","lm_seed":42,"semantic_tokens":"5,6"}""")
+        lib.record("20261215-010000", SongLibrary.Info("t", 1.0, "model.gguf", "HTP0", 32, endedItself = true))
+        val tags = SongTags("River", artist = "Me", track = "2", custom = mapOf("Mood" to "calm"))
+        lib.retag("20261215-010000", tags)
+        val song = lib.list().single()
+        assertEquals("River", song.info!!.title)
+        assertEquals(tags, song.info!!.songTags())
+        val all = song.audio.inputStream().use(AudioTags::readAll)!!
+        assertEquals("River", all["TITLE"]); assertEquals("Me", all["ARTIST"]); assertEquals("calm", all["Mood"])
+        assertTrue(all[AudioTags.KEY]!!.contains("\"Mood\""))
+        assertTrue(runCatching { lib.retag("20261215-010000", tags.copy(title = " ")) }.isFailure)
+        assertTrue(runCatching { lib.retag("20261215-010000", tags.copy(custom = mapOf("TITLE" to "x"))) }.isFailure)
     }
 
     private fun checkpoint(id: String, name: String, first: Long, dataBytes: Int) {

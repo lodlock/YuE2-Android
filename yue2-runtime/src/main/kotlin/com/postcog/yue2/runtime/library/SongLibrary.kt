@@ -11,6 +11,7 @@ import com.postcog.yue2.core.engine.SongFix
 import com.postcog.yue2.core.protocol.Cot
 import com.postcog.yue2.core.protocol.SongRequest
 import com.postcog.yue2.core.song.AudioTags
+import com.postcog.yue2.core.song.SongTags
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -47,7 +48,12 @@ public class SongLibrary(private val root: File) {
         /** How long the last run of its job took, and how much of it was rest for heat. */
         val madeInSeconds: Double? = null,
         val restedSeconds: Double = 0.0,
-    )
+        /** Tags the user set, besides [title]; null: none yet. Their title is [title]. */
+        val tags: SongTags? = null,
+    ) {
+        /** The tags the song's file carries, title included. */
+        public fun songTags(): SongTags = (tags ?: SongTags(title)).copy(title = title)
+    }
 
     public data class SavedSong(val id: String, val audio: File, val score: File?, val seconds: Double, val info: Info?)
 
@@ -134,7 +140,8 @@ public class SongLibrary(private val root: File) {
                 .put("speed_test", info.speedTest)
                 .put("faults", JSONArray(info.faults.map { JSONObject().put("kind", it.kind).put("at", it.seconds) }))
                 .put("faults_fixed", info.faultsFixed).putOpt("version_of", info.versionOf)
-                .putOpt("score_generated", info.scoreGenerated).putOpt("made_in_s", info.madeInSeconds).put("rested_s", info.restedSeconds).toString(),
+                .putOpt("score_generated", info.scoreGenerated).putOpt("made_in_s", info.madeInSeconds).put("rested_s", info.restedSeconds)
+                .putOpt("tags", info.tags?.let(::tagsJson)).toString(),
         )
     }
 
@@ -171,14 +178,42 @@ public class SongLibrary(private val root: File) {
         .put("details", folder(id).resolve(INFO).takeIf { it.isFile }?.let { JSONObject(it.readText()) } ?: JSONObject())
         .toString()
 
-    /** Writes title, lyrics and [recipe] into the song's audio file, once. Returns false when they were there already. */
+    /**
+     * Writes the tags, lyrics and [recipe] into the song's audio file. Without [again] only once: returns false when they
+     * were there already.
+     */
     @Synchronized
-    public fun embed(id: String): Boolean {
+    public fun embed(id: String, again: Boolean = false): Boolean {
         val song = list().firstOrNull { it.id == id } ?: return false
-        if (song.audio.inputStream().use(AudioTags::read) != null) return false
+        if (!again && song.audio.inputStream().use(AudioTags::read) != null) return false
         val base = base(id) ?: return false
-        AudioTags.write(song.audio, song.info?.title ?: base.request.style.take(48), base.request.lyrics, recipe(id))
+        AudioTags.write(song.audio, song.info?.songTags() ?: SongTags(base.request.style.take(48)), base.request.lyrics, recipe(id))
         return true
+    }
+
+    /** The song's title, as the list shows it. */
+    public fun title(song: SavedSong): String = song.info?.title?.takeIf { it.isNotBlank() } ?: base(song.id)?.request?.style?.trim()?.take(48).orEmpty()
+
+    /** Renames the song and sets its other tags, in its record and in its audio file. */
+    @Synchronized
+    public fun retag(id: String, tags: SongTags) {
+        val song = list().firstOrNull { it.id == id } ?: throw IllegalArgumentException("no such song")
+        require(tags.title.isNotBlank()) { "a song needs a title" }
+        require(tags.custom.keys.all(SongTags::validKey)) { "not a field name of your own" }
+        val info = song.info ?: Info("", song.seconds, "", "", 0, endedItself = false)
+        record(id, info.copy(title = tags.title.trim(), tags = tags.copy(title = "")))
+        embed(id, again = true)
+    }
+
+    private fun tagsJson(t: SongTags): JSONObject = JSONObject().apply {
+        SongTags.FIELDS.drop(1).forEach { f -> f.get(t).takeIf { it.isNotBlank() }?.let { put(f.vorbis.lowercase(), it) } }
+        if (t.custom.isNotEmpty()) put("custom", JSONObject().apply { t.custom.forEach { (k, v) -> put(k, v) } })
+    }
+
+    private fun tagsOf(o: JSONObject): SongTags {
+        fun s(f: String) = o.optString(f, "")
+        return SongTags("", s("artist"), s("album"), s("albumartist"), s("tracknumber"), s("discnumber"), s("date"), s("genre"),
+            s("composer"), s("comment"), o.optJSONObject("custom")?.let { c -> c.keys().asSequence().associateWith { c.getString(it) } }.orEmpty())
     }
 
     private fun baseOf(o: JSONObject): Base {
@@ -208,7 +243,8 @@ public class SongLibrary(private val root: File) {
             }.orEmpty(),
             o.optBoolean("faults_fixed"), o.optString("version_of", "").ifEmpty { null },
             if (o.has("score_generated")) o.getBoolean("score_generated") else null,
-            if (o.has("made_in_s")) o.getDouble("made_in_s") else null, o.optDouble("rested_s", 0.0))
+            if (o.has("made_in_s")) o.getDouble("made_in_s") else null, o.optDouble("rested_s", 0.0),
+            o.optJSONObject("tags")?.let(::tagsOf))
     } catch (_: Exception) {
         null
     }

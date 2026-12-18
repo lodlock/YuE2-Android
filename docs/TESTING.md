@@ -137,6 +137,12 @@ Done on the phone on 2026-12-16: 1, 2, 4, New ending once (3), and opening Lyric
 3. Start a song while the phone is hot: it should ask first.
 4. While it rests the screen goes dark; a touch lights it for 20 s.
 
+## What to test (tags)
+
+1. **Edit tags** on a song: change its title, fill in artist, album, track, year, genre, and add a field of your own. The list shows the new title
+   and artist; **Details** shows all of them.
+2. **Save to Music** and open the copy in another music app: it should show the title, artist, album and track. Do it for an mp3, a wav and a flac song.
+
 ## What to test (Pause button)
 
 Not yet run on a phone.
