@@ -298,6 +298,16 @@ heard the 165.2 s song: instrumental outro, then the chorus came back at 2:42 an
     now offers "Add to queue" beside "Start anyway".
   - Y-27: `NpuMemoryCheck` counts the NPU buffers measured for Q5_K_M (1,665 MB full head, 1,405 MB music rows) instead of the loaded size
     (1,543 / 1,300). Q6_K is raised by the same 8% and is still unmeasured; measure it when someone uses Q6_K.
+- **Fifteenth round (2026-12-18, no phone): the module API.** 118 tests pass; build 43 built, **not run on a phone**.
+  - The app's `Jobs` moved to `yue2-runtime` as `studio/Yue2Studio` (models, songs, queue, pause and continue, transcribe,
+    library). A host implements `Yue2Host`: storage folder, `keepAlive(active, status)` (the lab's foreground service)
+    and `admit(kind)`, which can hold a song back (for example while LODNARB's own model uses the NPU; the queue then
+    shows "waiting: <reason>"). `snapshot()` gives the state as plain data for a bridge. `Yue2Api.VERSION` = 1.
+  - The app uses it through `typealias Jobs`; its screens did not change. The keep-alive service now stops only on the
+    idle edge (it was told on every change before).
+  - docs/MODULE.md describes the API and the rules a host keeps. The owner: designs and theming come from the PostCog
+    Template Engine (being tried in LODNARB), so the module has no UI of its own.
+  - Check on the phone: a song, Pause, the queue and the notification behave as in build 41/42.
 - **Other YuE2 apps (read for ideas, no code taken):** YuE2 Studio has nothing for a singing outro beyond its tags. YuE2-ComfyUI
   (Apache-2.0) measured that one empty bar at the end of a score cuts singing past it from 5 of 18 to 7 of 64 songs,
   and redraws single sections with the model choosing the join: useful for section regeneration. The "min tokens"

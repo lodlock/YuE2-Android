@@ -8,6 +8,7 @@ Where things are and where each kind of record lives. Branch: `claude/vibrant-cl
 | Plan, engine research, licences | [docs/ROADMAP.md](docs/ROADMAP.md) |
 | Known bugs and open issues | [docs/BUGS.md](docs/BUGS.md) |
 | Phone install / test / report steps | [docs/TESTING.md](docs/TESTING.md) |
+| Using YuE2 as a module (host API) | [docs/MODULE.md](docs/MODULE.md) |
 | Third-party attribution | [NOTICE](NOTICE), [third_party/](third_party) |
 | Dev signing key (public, dev only) | [keystore/README.md](keystore/README.md) |
 
@@ -18,6 +19,7 @@ Where things are and where each kind of record lives. Branch: `claude/vibrant-cl
 | `yue2-core` | Pure Kotlin/JVM: YuE2 protocol, native-ABC toolkit, lyrics checks, preflight, diagnostics model | core-api + abc |
 | `yue2-runtime` | Android library: NPU/device probe (JNI), diagnostics store, yue2.cpp engine (JNI, `:yue2engine` process service + client), model installer | android-engine + native-runtime |
 | `third_party/yue2.cpp` | Pinned submodule (MIT); a build-time copy of `src/` gets small patches (threads, placement report) | native-runtime |
+| `yue2-runtime` `studio/Yue2Studio` | The module's API: models, songs, queue, pause and continue, library, state; the host implements `Yue2Host` ([docs/MODULE.md](docs/MODULE.md)) | core-api (host adapter) |
 | `yue2-runtime` `library/SongLibrary` | Finished songs on disk: list, details, load inputs back, delete | android-engine |
 | `app` | Standalone test app "YuE2 Lab" (application id `com.postcog.yue2`) | standalone-app |
 | `yue2-core/src/test/resources` | Parity fixtures generated from upstream's Python tool | test-fixtures |

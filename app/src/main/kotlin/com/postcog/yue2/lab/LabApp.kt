@@ -4,7 +4,7 @@ import android.app.Application
 import android.os.Build
 import com.postcog.yue2.runtime.DiagnosticsStore
 
-class LabApp : Application() {
+class LabApp : Application(), com.postcog.yue2.runtime.studio.Yue2Host {
     lateinit var store: DiagnosticsStore
         private set
     lateinit var jobs: Jobs
@@ -39,6 +39,20 @@ class LabApp : Application() {
             }
         }.onFailure { d.error("previous_session", "Could not read earlier session", mapOf("error" to it.toString())) }
         runCatching { store.prune() }
-        jobs = Jobs(this, d)
+        jobs = Jobs(this, d, this)
+    }
+
+    // ---- Yue2Host: YuE2 Lab's own storage and notification ----
+
+    override val storageDir: java.io.File get() = filesDir
+    private var keptAlive = false
+
+    override fun keepAlive(active: Boolean, status: String) {
+        when {
+            active && !keptAlive -> KeepAliveService.start(this, jobs)
+            active -> KeepAliveService.update(this, jobs)
+            else -> KeepAliveService.stopIfIdle(this, jobs)
+        }
+        keptAlive = active
     }
 }
