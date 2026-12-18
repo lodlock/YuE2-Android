@@ -42,6 +42,11 @@ public class SongLibrary(private val root: File) {
         val faultsFixed: Boolean = false,
         /** The song this one is a new version of. */
         val versionOf: String? = null,
+        /** Whether the model wrote the score itself; null for songs made before this was kept. */
+        val scoreGenerated: Boolean? = null,
+        /** How long the last run of its job took, and how much of it was rest for heat. */
+        val madeInSeconds: Double? = null,
+        val restedSeconds: Double = 0.0,
     )
 
     public data class SavedSong(val id: String, val audio: File, val score: File?, val seconds: Double, val info: Info?)
@@ -128,7 +133,8 @@ public class SongLibrary(private val root: File) {
                 .put("device", info.device).put("steps", info.steps).put("ended_itself", info.endedItself)
                 .put("speed_test", info.speedTest)
                 .put("faults", JSONArray(info.faults.map { JSONObject().put("kind", it.kind).put("at", it.seconds) }))
-                .put("faults_fixed", info.faultsFixed).putOpt("version_of", info.versionOf).toString(),
+                .put("faults_fixed", info.faultsFixed).putOpt("version_of", info.versionOf)
+                .putOpt("score_generated", info.scoreGenerated).putOpt("made_in_s", info.madeInSeconds).put("rested_s", info.restedSeconds).toString(),
         )
     }
 
@@ -200,7 +206,9 @@ public class SongLibrary(private val root: File) {
             o.optJSONArray("faults")?.let { f ->
                 (0 until f.length()).map { i -> f.getJSONObject(i).let { SongFault(it.getString("kind"), it.getDouble("at")) } }
             }.orEmpty(),
-            o.optBoolean("faults_fixed"), o.optString("version_of", "").ifEmpty { null })
+            o.optBoolean("faults_fixed"), o.optString("version_of", "").ifEmpty { null },
+            if (o.has("score_generated")) o.getBoolean("score_generated") else null,
+            if (o.has("made_in_s")) o.getDouble("made_in_s") else null, o.optDouble("rested_s", 0.0))
     } catch (_: Exception) {
         null
     }
