@@ -7,24 +7,68 @@ import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 
+/** The tags a user can set on a song. [custom] holds their own fields, name to value (see [SongTags.validKey]). */
+public data class SongTags(
+    val title: String,
+    val artist: String = "",
+    val album: String = "",
+    val albumArtist: String = "",
+    val track: String = "",
+    val disc: String = "",
+    val year: String = "",
+    val genre: String = "",
+    val composer: String = "",
+    val comment: String = "",
+    val custom: Map<String, String> = emptyMap(),
+) {
+    /** One standard field: what the app calls it, its ID3v2.4 frame and its Vorbis comment name. */
+    public class Field(public val label: String, public val id3: String, public val vorbis: String, public val get: (SongTags) -> String)
+
+    /** The standard fields that are filled in, with their values. */
+    public fun filled(): List<Pair<Field, String>> = FIELDS.map { it to it.get(this).trim() }.filter { it.second.isNotEmpty() }
+
+    public companion object {
+        public val FIELDS: List<Field> = listOf(
+            Field("Title", "TIT2", "TITLE") { it.title },
+            Field("Artist", "TPE1", "ARTIST") { it.artist },
+            Field("Album", "TALB", "ALBUM") { it.album },
+            Field("Album artist", "TPE2", "ALBUMARTIST") { it.albumArtist },
+            Field("Track", "TRCK", "TRACKNUMBER") { it.track },
+            Field("Disc", "TPOS", "DISCNUMBER") { it.disc },
+            Field("Year", "TDRC", "DATE") { it.year },
+            Field("Genre", "TCON", "GENRE") { it.genre },
+            Field("Composer", "TCOM", "COMPOSER") { it.composer },
+            Field("Comment", "COMM", "COMMENT") { it.comment },
+        )
+        private val RESERVED = FIELDS.map { it.vorbis } + listOf("LYRICS", "UNSYNCEDLYRICS", AudioTags.KEY)
+        private val KEY_CHARS = Regex("[A-Za-z0-9 _.-]{1,40}")
+
+        /** A field name of the user's own: 1 to 40 letters, digits, spaces, `_`, `.` or `-`, and not a standard field. */
+        public fun validKey(key: String): Boolean = KEY_CHARS.matches(key) && key.trim() == key && key.uppercase() !in RESERVED
+    }
+}
+
 /**
- * Writes a title, the lyrics and the song's recipe (a JSON text) into a finished mp3, flac or wav file, and reads
- * the recipe back. mp3: an ID3v2.4 tag (TIT2, USLT, and the recipe as TXXX "YUE2_RECIPE"); wav: the same tag in an
- * `id3 ` chunk at the end; flac: a Vorbis comment block. The audio itself is copied unchanged.
+ * Writes a song's tags, its lyrics and its recipe (a JSON text) into a finished mp3, flac or wav file, and reads them
+ * back. mp3: an ID3v2.4 tag (text frames, COMM, USLT, and the user's own fields and the recipe as TXXX); wav: the same
+ * tag in an `id3 ` chunk at the end; flac: a Vorbis comment block. Writing again replaces the earlier tag. The audio
+ * itself is copied unchanged.
  */
 public object AudioTags {
     public const val KEY: String = "YUE2_RECIPE"
     private const val MAX_TAG = 4 shl 20
 
-    public fun write(file: File, title: String, lyrics: String, recipe: String) {
+    public fun write(file: File, title: String, lyrics: String, recipe: String): Unit = write(file, SongTags(title), lyrics, recipe)
+
+    public fun write(file: File, tags: SongTags, lyrics: String, recipe: String) {
         val temp = File(file.parentFile, file.name + ".tmp")
         try {
             file.inputStream().buffered().use { input ->
                 temp.outputStream().buffered().use { out ->
                     when (file.extension.lowercase()) {
-                        "mp3" -> mp3(input, out, id3(title, lyrics, recipe))
-                        "flac" -> flac(input, out, vorbis(title, lyrics, recipe))
-                        "wav" -> wav(input, out, id3(title, lyrics, recipe), file.length())
+                        "mp3" -> mp3(input, out, id3(tags, lyrics, recipe))
+                        "flac" -> flac(input, out, vorbis(tags, lyrics, recipe))
+                        "wav" -> wav(input, out, id3(tags, lyrics, recipe), wavKept(file))
                         else -> throw IllegalArgumentException("no tags for .${file.extension}")
                     }
                 }
@@ -36,7 +80,13 @@ public object AudioTags {
     }
 
     /** The recipe in a song file made by this app, or null. Reads no audio except in a wav, where the tag comes last. */
-    public fun read(input: InputStream): String? = try {
+    public fun read(input: InputStream): String? = readAll(input)?.get(KEY)
+
+    /**
+     * Every text field in the file's tag, under its Vorbis name (TITLE, ARTIST, ..., LYRICS, the user's own names, and
+     * YUE2_RECIPE), or null when the file has no tag this class reads.
+     */
+    public fun readAll(input: InputStream): Map<String, String>? = try {
         val d = DataInputStream(input.buffered())
         when (val magic = text(d, 4)) {
             "fLaC" -> readFlac(d)
@@ -53,7 +103,7 @@ public object AudioTags {
 
     // ---- ID3 ----
 
-    private fun id3(title: String, lyrics: String, recipe: String): ByteArray {
+    private fun id3(tags: SongTags, lyrics: String, recipe: String): ByteArray {
         val utf8 = byteArrayOf(3)
         val end = byteArrayOf(0)
         val body = ByteArrayOutputStream()
@@ -63,23 +113,38 @@ public object AudioTags {
             body.write(byteArrayOf(0, 0))
             parts.forEach(body::write)
         }
-        frame("TIT2", utf8, title.toByteArray())
+        for ((field, value) in tags.filled()) {
+            if (field.id3 == "COMM") frame("COMM", utf8, "und".toByteArray(), end, value.toByteArray())
+            else frame(field.id3, utf8, value.toByteArray())
+        }
         if (lyrics.isNotBlank()) frame("USLT", utf8, "und".toByteArray(), end, lyrics.toByteArray())
+        for ((key, value) in tags.custom) if (SongTags.validKey(key)) frame("TXXX", utf8, key.toByteArray(), end, value.toByteArray())
         frame("TXXX", utf8, KEY.toByteArray(), end, recipe.toByteArray())
         return "ID3".toByteArray() + byteArrayOf(4, 0, 0) + be(unsynchsafe(body.size())) + body.toByteArray()
     }
 
-    private fun readId3(body: ByteArray): String? {
+    private fun readId3(body: ByteArray): Map<String, String> {
+        val out = LinkedHashMap<String, String>()
         var at = 0
         while (at + 10 <= body.size && body[at] != 0.toByte()) {
+            val id = String(body, at, 4, Charsets.ISO_8859_1)
             val size = synchsafe(int(body, at + 4))
-            val start = "\u0003$KEY\u0000".toByteArray()
-            if (String(body, at, 4, Charsets.ISO_8859_1) == "TXXX" && size > start.size &&
-                body.copyOfRange(at + 10, at + 10 + start.size).contentEquals(start)
-            ) return String(body, at + 10 + start.size, size - start.size, Charsets.UTF_8)
+            val data = body.copyOfRange(at + 10, at + 10 + size)
             at += 10 + size
+            if (data.isEmpty()) continue
+            val charset = if (data[0] == 3.toByte()) Charsets.UTF_8 else Charsets.ISO_8859_1
+            fun after(from: Int): Pair<String, String> { // a description ended by a zero, then the text
+                val zero = (from until data.size).firstOrNull { data[it] == 0.toByte() } ?: data.size
+                return String(data, from, zero - from, charset) to String(data, minOf(zero + 1, data.size), maxOf(0, data.size - zero - 1), charset)
+            }
+            when (id) {
+                "TXXX" -> after(1).let { (key, value) -> out[key] = value }
+                "USLT" -> out["LYRICS"] = after(4).second
+                "COMM" -> out["COMMENT"] = after(4).second
+                else -> SongTags.FIELDS.firstOrNull { it.id3 == id }?.let { out[it.vorbis] = String(data, 1, data.size - 1, charset) }
+            }
         }
-        return null
+        return out
     }
 
     private fun mp3(input: InputStream, out: OutputStream, tag: ByteArray) {
@@ -97,26 +162,45 @@ public object AudioTags {
 
     // ---- wav ----
 
-    private fun wav(input: InputStream, out: OutputStream, tag: ByteArray, length: Long) {
+    /** The file's length and the bytes of its chunks that are kept: all but an older tag. */
+    private fun wavKept(file: File): Pair<Long, Long> {
+        val length = file.length()
+        var kept = 0L
+        DataInputStream(file.inputStream().buffered()).use { d ->
+            require(text(d, 4) == "RIFF") { "not a wav file" }
+            d.readInt(); text(d, 4)
+            var left = length - 12
+            while (left >= 8) {
+                val id = text(d, 4)
+                val size = Integer.reverseBytes(d.readInt()).toLong() and 0xFFFF_FFFFL
+                val padded = minOf(size + size % 2, left - 8)
+                if (id != "id3 ") kept += 8 + padded
+                skip(d, padded)
+                left -= 8 + padded
+            }
+        }
+        return length to kept
+    }
+
+    private fun wav(input: InputStream, out: OutputStream, tag: ByteArray, sizes: Pair<Long, Long>) {
+        val (length, kept) = sizes
         val d = DataInputStream(input)
-        require(text(d, 4) == "RIFF" && length + tag.size < 0xFFFF_FFFFL) { "not a plain wav file" }
+        require(text(d, 4) == "RIFF" && kept + tag.size < 0xFFFF_FFF0L) { "not a plain wav file" }
         d.readInt()
         require(text(d, 4) == "WAVE") { "not a wav file" }
         out.write("RIFF".toByteArray())
-        // The sizes are known before copying: every chunk but an older tag is kept, the new one is added
-        val kept = length - 12 - (length - 12) % 2
         out.write(le((4 + kept + 8 + tag.size + tag.size % 2).toInt()))
         out.write("WAVE".toByteArray())
         var left = length - 12
         while (left >= 8) {
             val id = text(d, 4)
             val size = Integer.reverseBytes(d.readInt()).toLong() and 0xFFFF_FFFFL
-            require(id != "id3 ") { "already tagged" }
             val padded = minOf(size + size % 2, left - 8)
+            left -= 8 + padded
+            if (id == "id3 ") { skip(d, padded); continue } // replaced below
             out.write(id.toByteArray(Charsets.ISO_8859_1))
             out.write(le(size.toInt()))
             copy(d, out, padded)
-            left -= 8 + padded
         }
         out.write("id3 ".toByteArray())
         out.write(le(tag.size))
@@ -124,7 +208,7 @@ public object AudioTags {
         if (tag.size % 2 == 1) out.write(0)
     }
 
-    private fun readWav(d: DataInputStream): String? {
+    private fun readWav(d: DataInputStream): Map<String, String>? {
         d.readInt(); d.readInt()
         while (true) {
             val id = text(d, 4)
@@ -136,8 +220,10 @@ public object AudioTags {
 
     // ---- flac ----
 
-    private fun vorbis(title: String, lyrics: String, recipe: String): ByteArray {
-        val lines = listOfNotNull("TITLE=$title", lyrics.takeIf { it.isNotBlank() }?.let { "LYRICS=$it" }, "$KEY=$recipe").map { it.toByteArray() }
+    private fun vorbis(tags: SongTags, lyrics: String, recipe: String): ByteArray {
+        val lines = (tags.filled().map { (field, value) -> "${field.vorbis}=$value" } +
+            listOfNotNull(lyrics.takeIf { it.isNotBlank() }?.let { "LYRICS=$it" }) +
+            tags.custom.filterKeys(SongTags::validKey).map { (key, value) -> "$key=$value" } + "$KEY=$recipe").map { it.toByteArray() }
         val vendor = "YuE2-Android".toByteArray()
         return ByteArrayOutputStream().apply {
             write(le(vendor.size)); write(vendor); write(le(lines.size))
@@ -163,19 +249,21 @@ public object AudioTags {
         input.copyTo(out)
     }
 
-    private fun readFlac(d: DataInputStream): String? {
+    private fun readFlac(d: DataInputStream): Map<String, String>? {
         while (true) {
             val head = d.readInt()
             val data = bytes(d, head and 0xFFFFFF)
             if (head ushr 24 and 0x7F == 4) {
                 fun le(at: Int) = Integer.reverseBytes(int(data, at))
+                val out = LinkedHashMap<String, String>()
                 var at = 4 + le(0)
                 repeat(le(at).also { at += 4 }) {
                     val line = String(data, at + 4, le(at), Charsets.UTF_8)
-                    if (line.startsWith("$KEY=")) return line.substring(KEY.length + 1)
+                    val eq = line.indexOf('=')
+                    if (eq > 0) out[line.substring(0, eq).let { k -> if (SongTags.validKey(k)) k else k.uppercase() }] = line.substring(eq + 1)
                     at += 4 + le(at)
                 }
-                return null
+                return out
             }
             if (head < 0) return null
         }

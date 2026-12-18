@@ -275,6 +275,13 @@ heard the 165.2 s song: instrumental outro, then the chorus came back at 2:42 an
   - "Use in app" (was "Use as base") now also sets the asked length, flow steps and model, so Generate makes the song again.
   - New in `info.json` for new songs: `score_generated`, `made_in_s`, `rested_s`; older songs show what is known.
   - Checked on the phone with the test river song: the view, and Use in app filling sections 2 and 4.
+- **Twelfth round (2026-12-17): rename and tags (owner's request).** 115 tests pass; build 39 runs on the phone.
+  - "Edit tags" on each song: title (renames it), artist, album, album artist, track, disc, year, genre, composer, comment, and fields of the
+    user's own (`SongTags`, core: 1 to 40 letters, digits, spaces, `_ . -`, not a standard name). Kept in `info.json` (`tags`) and written into
+    the audio file at once (`SongLibrary.retag`). mp3/wav: ID3v2.4 frames TIT2 TPE1 TALB TPE2 TRCK TPOS TDRC TCON TCOM COMM, own fields as TXXX;
+    flac: Vorbis names (TITLE, ARTIST, ..., TRACKNUMBER, DATE). Writing again replaces the earlier tag, also in a wav (it threw before).
+    `AudioTags.readAll` reads them back. Details shows them. Copies already saved to Music or shared keep their old tags.
+  - Phone: renamed the test river song and set artist, album, track and a "Mood" field; ffprobe reads them all from the file.
 - **Other YuE2 apps (read for ideas, no code taken):** YuE2 Studio has nothing for a singing outro beyond its tags. YuE2-ComfyUI
   (Apache-2.0) measured that one empty bar at the end of a score cuts singing past it from 5 of 18 to 7 of 64 songs,
   and redraws single sections with the model choosing the join: useful for section regeneration. The "min tokens"

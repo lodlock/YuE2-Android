@@ -212,7 +212,7 @@ class EngineSections(
 
         col.addView(a.heading("5. My songs"))
         col.addView(a.note("Every finished song is kept here until you delete it. “Details” shows everything it was made from: style, lyrics, score, " +
-            "seed, model and settings. “Use in app” loads them back into sections 2 and 4, so Generate makes it again, or a variation if you change something. “Lyrics” shows the words it was given and “Score” the ABC it was sung from, yours or the one the model wrote; " +
+            "seed, model and settings. “Edit tags” renames it and sets artist, album, track, genre and fields of your own, in the app and in the file. “Use in app” loads them back into sections 2 and 4, so Generate makes it again, or a variation if you change something. “Lyrics” shows the words it was given and “Score” the ABC it was sung from, yours or the one the model wrote; " +
             "for a song made without a score it offers to write one down from the audio. “Fix / new ending” makes another version of a song that has a score and " +
             "keeps this one. Each audio file carries its lyrics, score, seed and settings, so " +
             "“Song file made here” in section 2 can load them back; whoever you share it with can read them too. Uninstalling the app removes these songs; “Save to Music” makes a copy that stays."))
@@ -353,13 +353,14 @@ class EngineSections(
                 s.info?.backbone?.removePrefix("YuE2-3B-")?.removeSuffix(".gguf"),
                 s.info?.let { if (it.endedItself) "ended itself" else "cut at the length cap" })
             libraryCol.addView(TextView(a).apply {
-                text = listOfNotNull(date, s.info?.title).joinToString(" · ") + "\n" + details.joinToString(" · ") +
+                text = listOfNotNull(date, s.info?.title, s.info?.tags?.artist?.takeIf { it.isNotBlank() }).joinToString(" · ") + "\n" + details.joinToString(" · ") +
                     faultText(s.info?.faults.orEmpty(), s.info?.faultsFixed == true)
                 setPadding(0, a.dp(10), 0, 0)
             })
             libraryCol.addView(a.row(
                 a.button("Play / stop") { a.player.toggle(s.audio) },
                 a.button("Details") { showDetails(s) },
+                a.button("Edit tags") { editTags(s) },
                 a.button("Use in app") { useAsBase(s.id) },
                 a.button("Score") {
                     val score = s.score
@@ -551,6 +552,67 @@ class EngineSections(
             }, "Song details"))
         }, play, *(if (score != null) arrayOf(a.button("Play melody") { a.playMelody(score) }) else emptyArray()),
             useLabel = "Use in app") { useAsBase(s.id) }
+    }
+
+    /** Title, artist, album and the other usual tags, plus fields of the user's own. Saved in the record and the audio file. */
+    private fun editTags(s: com.postcog.yue2.runtime.library.SongLibrary.SavedSong) {
+        val now = s.info?.songTags() ?: com.postcog.yue2.core.song.SongTags(jobs.library.title(s))
+        val col = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(a.dp(16), a.dp(8), a.dp(16), 0) }
+        val fields = com.postcog.yue2.core.song.SongTags.FIELDS.associateWith { f ->
+            a.input(f.label, if (f.vorbis == "COMMENT") 3 else 1).apply {
+                if (f.vorbis != "COMMENT") { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS; isSingleLine = true }
+                if (f.vorbis in setOf("TRACKNUMBER", "DISCNUMBER", "DATE")) inputType = InputType.TYPE_CLASS_DATETIME
+                setText(f.get(now))
+            }.also { col.addView(labelled(f.label, it)) }
+        }
+        col.addView(a.note("Your own fields: a name (letters, digits, spaces, _ . -) and a value. Leave the name empty to remove one."))
+        val custom = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }.also { col.addView(it) }
+        fun addRow(k: String, v: String) {
+            custom.addView(LinearLayout(a).apply {
+                orientation = LinearLayout.HORIZONTAL
+                addView(a.input("Name", 1).apply { inputType = InputType.TYPE_CLASS_TEXT; isSingleLine = true; setText(k) }, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(a.input("Value", 1).apply { setText(v) }, LinearLayout.LayoutParams(0, -2, 2f))
+            })
+        }
+        now.custom.forEach { (k, v) -> addRow(k, v) }
+        col.addView(a.button("Add field") { addRow("", "") })
+        col.addView(a.note("The tags go into this app's copy of the song. A copy saved to Music or shared earlier keeps its old tags: save or share it again."))
+        val dialog = android.app.AlertDialog.Builder(a)
+            .setTitle("Edit tags")
+            .setView(android.widget.ScrollView(a).apply { addView(col) })
+            .setPositiveButton("Save", null)
+            .setNegativeButton("Cancel", null)
+            .show()
+        dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val pairs = (0 until custom.childCount).map { i ->
+                val row = custom.getChildAt(i) as LinearLayout
+                (row.getChildAt(0) as EditText).text.toString().trim() to (row.getChildAt(1) as EditText).text.toString()
+            }.filter { it.first.isNotEmpty() }
+            fun value(f: com.postcog.yue2.core.song.SongTags.Field) = fields.getValue(f).text.toString().trim()
+            val byLabel = com.postcog.yue2.core.song.SongTags.FIELDS.associate { it.vorbis to value(it) }
+            val bad = pairs.map { it.first }.firstOrNull { !com.postcog.yue2.core.song.SongTags.validKey(it) }
+            when {
+                byLabel.getValue("TITLE").isEmpty() -> a.toast("The song needs a title.")
+                bad != null -> a.toast("“$bad” cannot be a field name: use letters, digits, spaces, _ . or -, and not a name above.")
+                pairs.map { it.first.lowercase() }.toSet().size < pairs.size -> a.toast("Each field name can be used once.")
+                else -> {
+                    val tags = com.postcog.yue2.core.song.SongTags(byLabel.getValue("TITLE"), byLabel.getValue("ARTIST"), byLabel.getValue("ALBUM"),
+                        byLabel.getValue("ALBUMARTIST"), byLabel.getValue("TRACKNUMBER"), byLabel.getValue("DISCNUMBER"), byLabel.getValue("DATE"),
+                        byLabel.getValue("GENRE"), byLabel.getValue("COMPOSER"), byLabel.getValue("COMMENT"), pairs.toMap())
+                    dialog.dismiss()
+                    Thread({
+                        val error = runCatching { jobs.library.retag(s.id, tags) }.exceptionOrNull()
+                        diag.info("library.tags", if (error == null) "tags saved" else "tags not saved",
+                            mapOf("id" to s.id, "fields" to tags.filled().size, "own_fields" to tags.custom.size, "error" to error?.javaClass?.simpleName))
+                        a.runOnUiThread {
+                            if (a.isDestroyed) return@runOnUiThread
+                            a.toast(if (error == null) "Saved" else "Not saved: ${error.message}")
+                            renderLibrary(force = true)
+                        }
+                    }, "yue2-tags").start()
+                }
+            }
+        }
     }
 
     private fun useAsBase(id: String) {

@@ -58,3 +58,35 @@ class AudioTagsTest {
         assertTrue(recipe.length > 20_000)
     }
 }
+
+class SongTagsTest {
+    private val tags = SongTags("Title é", artist = "Me", album = "Tests", albumArtist = "Us", track = "3/12", disc = "1", year = "2026",
+        genre = "Folk", composer = "Someone", comment = "made on a phone", custom = mapOf("Mood" to "calm", "Session-2" to "night ♪"))
+
+    private fun all(ext: String, bytes: ByteArray): Map<String, String> {
+        val f = File.createTempFile("tags", ".$ext")
+        try {
+            f.writeBytes(bytes)
+            AudioTags.write(f, "Old", "", "{}")
+            AudioTags.write(f, tags, "la la", "{\"r\":1}") // replaces the first
+            return f.inputStream().use(AudioTags::readAll)!!
+        } finally { f.delete() }
+    }
+
+    private val expected = mapOf("TITLE" to "Title é", "ARTIST" to "Me", "ALBUM" to "Tests", "ALBUMARTIST" to "Us", "TRACKNUMBER" to "3/12",
+        "DISCNUMBER" to "1", "DATE" to "2026", "GENRE" to "Folk", "COMPOSER" to "Someone", "COMMENT" to "made on a phone",
+        "LYRICS" to "la la", "Mood" to "calm", "Session-2" to "night ♪", AudioTags.KEY to "{\"r\":1}")
+
+    @Test fun everyFormatCarriesEveryField() {
+        fun le(v: Int) = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(v).array()
+        val body = "WAVE".toByteArray() + "fmt ".toByteArray() + le(16) + ByteArray(16) + "data".toByteArray() + le(4) + ByteArray(4)
+        assertEquals(expected, all("mp3", byteArrayOf(-1, -5, -112, 100)))
+        assertEquals(expected, all("wav", "RIFF".toByteArray() + le(body.size) + body))
+        assertEquals(expected, all("flac", "fLaC".toByteArray() + byteArrayOf(0x80.toByte(), 0, 0, 34) + ByteArray(34)))
+    }
+
+    @Test fun ownFieldNamesMayNotPassForStandardOnes() {
+        for (ok in listOf("Mood", "Session-2", "my.key", "A b")) assertTrue(SongTags.validKey(ok), ok)
+        for (bad in listOf("", "title", "Artist", "LYRICS", AudioTags.KEY, "a=b", " lead", "x".repeat(41), "é")) assertTrue(!SongTags.validKey(bad), bad)
+    }
+}
