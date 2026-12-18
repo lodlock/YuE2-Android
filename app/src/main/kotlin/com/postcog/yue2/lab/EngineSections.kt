@@ -299,14 +299,15 @@ class EngineSections(
         dim(running && g?.heat != null && SystemClock.elapsedRealtime() - touchedAt > LIT_MS)
         progress.progress = ((g?.fraction ?: 0.0) * 1000).toInt()
         progress.isIndeterminate = running && g?.fraction == null
+        val last = g?.result
         genOut.text = when {
             g == null -> "Nothing generated yet." + if (waiting.isEmpty()) "" else "\n⏸ A song is not finished: “Continue” goes on with it."
             running -> (if (g.paused) "⏸ Pausing after this step… " else "⏳ ") + "${g.stage} · ${elapsed(g.startedAt)}" + (g.fraction?.let { " · ${(it * 100).toInt()}% of this stage" } ?: "") +
                 (g.heat?.let { "\n🌡️ Heat: $it." } ?: "")
-            g.result?.ok == true && g.transcription ->
-                "✅ Score written in ${elapsed(g.startedAt)} from ${"%.1f".format(g.result.seconds)} s of audio: tap “Show score”. " +
+            last?.ok == true && g.transcription ->
+                "✅ Score written in ${elapsed(g.startedAt)} from ${"%.1f".format(last.seconds)} s of audio: tap “Show score”. " +
                     "It is the transcriber's best guess, so check it by ear."
-            g.result?.ok == true -> g.result.let { r ->
+            last?.ok == true -> last.let { r ->
                 "✅ Done in ${elapsed(g.startedAt)}: ${"%.1f".format(r.seconds)} s of audio on ${deviceName(r.device)}" +
                     (if (r.truncated) "\nThe length cap came before the model ended the song" +
                         (if (r.fadedSeconds > 0) "; the last ${"%.0f".format(r.fadedSeconds)} s fade out." else ".") +
@@ -396,6 +397,7 @@ class EngineSections(
             queue.isEmpty() -> "The queue is empty."
             jobs.queueNote != null -> "⏸ The queue stopped: ${jobs.queueNote}. Remove that song or tap “Start now”."
             jobs.queueHeld -> "⏸ The queue is on hold since the pause ($heat)."
+            jobs.queueHostWait != null -> "🕒 ${queue.size} in the queue, waiting: ${jobs.queueHostWait}."
             jobs.generationRunning -> "🕒 ${queue.size} in the queue: the next starts after this song, once the phone is cool."
             else -> "🕒 ${queue.size} in the queue, waiting for the phone to cool ($heat)."
         }

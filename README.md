@@ -27,11 +27,11 @@ what to test and how to send the results back.
 | Module | What it is |
 |---|---|
 | `yue2-core` | Pure Kotlin, no Android: YuE2's request protocol, the native-ABC toolkit (validate, inspect, strip chords, compare), lyrics checks, song preflight, diagnostics model. Unit-tested on any JVM. |
-| `yue2-runtime` | Android library: device and NPU probe (FastRPC, no Qualcomm SDK needed), on-device diagnostics log and export. Will host the inference engine. |
+| `yue2-runtime` | Android library: the engine (yue2.cpp on the NPU, in its own process), model downloads, the song library, and `Yue2Studio`, the API a host app uses ([docs/MODULE.md](docs/MODULE.md)). |
 | `app` | "YuE2 Lab", the standalone test app. |
 
-LODNARB will later depend on `yue2-runtime` (which brings `yue2-core`) through a thin Expo/React
-Native module.
+LODNARB will depend on `yue2-runtime` (which brings `yue2-core`) through a thin Expo/React Native module; the app
+here is the module's first host and uses the same API.
 
 ## Build
 
