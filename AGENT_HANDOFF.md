@@ -353,6 +353,27 @@ heard the 165.2 s song: instrumental outro, then the chorus came back at 2:42 an
     `GGML_HEXAGON_MM_SELECT=2` to price the fp16-only fallback. If HMX runs without the v3 vote, write the open shim
     headers and port ggml-htp (keep SIN), hand-written `htp_iface` marshalling, SDK-free reproducible build, compare
     output and speed with the shipping build before replacing it.
+- **Eighteenth round (2026-12-19): SDK-free ggml-htp builds (branch `hexagon-open`, worktree, uncommitted work on top
+  of `7da805e`).** Details in `tools/hexagon-open/README.md` there. Still **nothing run on the phone**.
+  - Probe extended: int8 W8A8 HMX known-answer test (ggml's v79+ path: u8 x s8, K 32, two bias banks, cvt.ub hi/lo,
+    column-major store; 4 cases incl. negative products, all 2048 outputs must equal 32*a*w) beside the fp16 test;
+    host-buffer mapping test (rpcmem + fastrpc_mmap, HAP_mmap and HAP_mmap2, DSP write + dccleaninva read back by
+    the host); INFO now checks every non-libc symbol the open library imports (`RESULT info_ok`).
+  - Full v81 DSP library (all 43 htp/*.c, SIN included) compiles and links with LLVM main `68cfe8c4` + release 23.1.6
+    compiler-rt/picolibc headers, our MIT shim headers, quic/fastrpc BSD headers, a hand-written `htp_iface` skel
+    (same wire format as QAIC 01.00.51) and one patch (`ggml-hexagon-open.patch`, `YHX_OPEN`). Imports are the shipping
+    library's set (taken from its own dynamic symbol table) plus memmove. Reproducible: SHA-256 `5b8b63ea...` from two
+    output folders; no local paths or vendor strings in the binary. QAIC/Haskell not needed.
+  - Replacements for interfaces with no open declaration: DCVS v2 vote instead of DCVS v3/HVX/HMX votes; ranged
+    dccleaninva over a batch's non-weight tensors and op outputs instead of the whole-cache flush; no extended
+    (>4 GiB) maps, no PMU/ETM. Their effect on HMX availability and speed is unmeasured.
+  - `hybrid-apk.sh`: build 45's APK with only `libggml-htp-v81.so` replaced, dev-key signed (same digest), same
+    version code; made locally (not in the repo).
+  - htp-ops-lib (source of ggml's hmx-utils.h): no licence file; author promised MIT in its issue #3 (Nov 2025), a
+    porting-permission request (Mar 2026) is unanswered; 248 matching lines in our ggml are generic/hardware facts,
+    42 more match Qualcomm-bannered files and sit in Qualcomm-authored MIT ggml files. Assessed low risk, not cleared.
+  - Next (phone): lightforge bench; probe (both builds, `run_on_phone.sh`); hybrid APK short fixed-seed song vs build
+    45 (tokens, audio, step time, ggml log). Then host side without the SDK, v73/v75/v79, full SDK-free APK.
 - **Other YuE2 apps (read for ideas, no code taken):** YuE2 Studio has nothing for a singing outro beyond its tags. YuE2-ComfyUI
   (Apache-2.0) measured that one empty bar at the end of a score cuts singing past it from 5 of 18 to 7 of 64 songs,
   and redraws single sections with the model choosing the join: useful for section regeneration. The "min tokens"
