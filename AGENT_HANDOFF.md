@@ -1,6 +1,6 @@
 # Agent handoff
 
-## Pick up here (updated 16 Dec 2026)
+## Pick up here (updated 19 Dec 2026)
 
 Follow [AGENTS.md](AGENTS.md) (the rules for any agent, 18 Dec 2026). Read this section, then `DEVELOPMENT_INDEX.md`, `docs/BUGS.md`, `docs/ROADMAP.md` and
 `docs/TESTING.md`. Everything below this section is the evidence record, newest milestone first.
@@ -9,10 +9,13 @@ Follow [AGENTS.md](AGENTS.md) (the rules for any agent, 18 Dec 2026). Read this 
 publish by itself (owner's decision, to save CI minutes).
 - Working where the project can be built locally: build there, install over adb, and do not use CI.
   The owner decides when a build deserves a release.
-- Working in the cloud, or when the owner needs an APK to download: push a commit with `[apk]` in its
-  message (an empty commit will do: `git commit --allow-empty -m "Test build [apk]"`). CI then runs the
-  tests, builds with the NPU backend and replaces the public `dev-latest` pre-release. Only the last
-  commit of a push is looked at. Use it when there is something to test, not for every change.
+- **APK publishing is paused** (19 Dec 2026): the `dev-latest` pre-release and tag were deleted after a private
+  archive, and no APK is published until the Hexagon library redistribution clearance is settled and the owner
+  approves. Do not push a commit with `[apk]` in its message until then. (Mechanism, for later: a push whose last
+  commit message contains `[apk]` makes CI test, build with the NPU backend and publish `dev-latest`.)
+- History: on 19 Dec 2026 the AI-assistant identity on 22 published commits was corrected to the owner's (metadata
+  only; trees, messages and dates unchanged); all hashes from before that date changed. The old-to-new map and the
+  original history are kept privately; see the twenty-first round below.
 - Local builds: set `YUE2_BUILD_NUMBER` to the installed build's number, not higher than the latest CI
   run number, or the phone will refuse the next CI build as a downgrade.
 
@@ -417,6 +420,28 @@ heard the 165.2 s song: instrumental outro, then the chorus came back at 2:42 an
     public branch is not pushed to and not yet deleted; `origin/main` is still the initial commit. CI triggers on
     `main` only. `hexagon-open` (from `6d59191`) stays local with its commits and uncommitted work.
   - Tests: 118 pass, 0 failures (run from the moved build clone with the moved JDK).
+- **Twenty-first round (2026-12-19): metadata-only history correction applied and published (owner-approved).**
+  - Scope: only the AI-assistant author/committer identity on the 22 commits of 15 Dec became the owner's identity;
+    every commit, tree, message, date and parent relation kept. git-filter-repo 2.47.0 (MIT) in an isolated mirror
+    (`.recovery/history-rewrite/`: report, verify script, old-to-new map `commit-map-old-to-new.tsv`); the full
+    original history is in `.recovery/history-backup/` (mirror, bundle, ref and commit lists, checksums).
+  - Root `27173cd` excluded, so its GitHub signature and hash stay. Byte-level check of all 50 commits: 22 identity
+    corrected, 27 re-parented only, 1 unchanged; trees identical 50/50; the 22 SSH signatures on the corrected commits
+    are dropped (they signed the old identity). Old hashes cited in docs text and in one commit message stay as text.
+  - Applied: local `main` `d7c82a9` -> `1b76aa5`, `hexagon-open` `00928c3` -> `96a3976` (soft moves, identical
+    trees, uncommitted work in both checkouts unchanged; `hexagon-open` still branches from the dev history, now
+    `61cc13b`). Outgoing audit before the push: 47 commits, owner's identity only, no trailers, AI names, `[apk]`,
+    local paths or secrets in 509 file versions (the only key is the public dev key).
+  - GitHub: `main` pushed normally `27173cd..1b76aa5` (fast-forward, one skipped Actions run); the old development
+    branch deleted; the `dev-latest` prerelease (build #23, `3a15d21`) and its tag deleted after a private archive in
+    `.recovery/dev-latest-archive/` (full release record, notes, both APK assets matching GitHub's SHA-256 digests,
+    signer = dev key, tag commit bundle). GitHub now has only `main`; no tags, no releases. The 42 historical
+    Actions runs remain (deleting them needs separate approval). No replacement APK until the licence clearance:
+    the bookmarked dev-latest download link now returns 404.
+  - The obsolete local development branch (`3ddfdac`) and the stale local tag `dev-latest` (`52423e4`) were deleted
+    after confirming both are in the backup mirror, bundle and ref record. Local refs now: `main`, `hexagon-open`
+    (local only), `list`. README and docs/TESTING.md say APK downloads are temporarily unavailable pending the
+    licence clearance (the old link is gone).
 - **Other YuE2 apps (read for ideas, no code taken):** YuE2 Studio has nothing for a singing outro beyond its tags. YuE2-ComfyUI
   (Apache-2.0) measured that one empty bar at the end of a score cuts singing past it from 5 of 18 to 7 of 64 songs,
   and redraws single sections with the model choosing the join: useful for section regeneration. The "min tokens"

@@ -4,8 +4,11 @@ You need only the phone: no computer, no USB, no developer mode.
 
 ## Install or update
 
-1. Open **https://github.com/lodlock/YuE2-Android/releases/download/dev-latest/yue2-lab.apk**
-   in the phone's browser.
+> **Temporarily unavailable:** APK downloads are paused until the redistribution clearance for the Hexagon NPU
+> libraries inside the APK is settled (see [ROADMAP.md](ROADMAP.md)). The former `dev-latest` link no longer works;
+> a new link will be given in the README when downloads return. The steps below apply then.
+
+1. Open the APK download link from the README in the phone's browser.
 2. The first time, Android asks you to allow installs from your browser. Allow it for that browser.
 3. Open the downloaded file and tap **Install** (or **Update**). New builds install over the old
    one and keep your saved song inputs.

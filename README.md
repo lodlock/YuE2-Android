@@ -16,11 +16,11 @@ mode (`cot = full` with a chord-annotated ABC, or `cot = melody` with a chord-fr
 
 ## Get the test app
 
-Open on your phone:
-**https://github.com/lodlock/YuE2-Android/releases/download/dev-latest/yue2-lab.apk**
+> **Temporarily unavailable.** APK downloads are paused until the redistribution clearance for the Hexagon NPU
+> libraries inside the APK is settled (see [docs/ROADMAP.md](docs/ROADMAP.md)). The former `dev-latest` download link
+> no longer works. A new link will be given here when downloads return.
 
-That link holds the latest published test build; it is replaced only when a build is asked for. See [docs/TESTING.md](docs/TESTING.md) for
-what to test and how to send the results back.
+See [docs/TESTING.md](docs/TESTING.md) for what to test and how to send the results back.
 
 ## Layout
 
