@@ -307,7 +307,14 @@ heard the 165.2 s song: instrumental outro, then the chorus came back at 2:42 an
     idle edge (it was told on every change before).
   - docs/MODULE.md describes the API and the rules a host keeps. The owner: designs and theming come from the PostCog
     Template Engine (being tried in LODNARB), so the module has no UI of its own.
-  - Check on the phone: a song, Pause, the queue and the notification behave as in build 41/42.
+  - Phone, build 43 (2026-12-18): the hot warning showed Start anyway / Add to queue / Cancel; the song queued at simulated
+    severe heat started 27 s after the reset; Generate while it ran queued a second song; Pause held the queue 35 s with no
+    engine running; Continue finished the first, the second started and finished. Bug found: the keep-alive service did not
+    start for a song waiting in the queue and stayed after all work ended (the lab's host stop re-checked state).
+  - Build 45 fixes it: the host stops the service when told, idle counts only after 2 s (a queued song starting no longer
+    stops and restarts the service, which Android may refuse in the background), and each change is logged as
+    `keep_alive`. Phone: queued while hot with the app in the background, the song started by itself, the service was on
+    from queueing to the end and stopped after. Test songs deleted; length set back to 192 s.
 - **Other YuE2 apps (read for ideas, no code taken):** YuE2 Studio has nothing for a singing outro beyond its tags. YuE2-ComfyUI
   (Apache-2.0) measured that one empty bar at the end of a score cuts singing past it from 5 of 18 to 7 of 64 songs,
   and redraws single sections with the model choosing the join: useful for section regeneration. The "min tokens"

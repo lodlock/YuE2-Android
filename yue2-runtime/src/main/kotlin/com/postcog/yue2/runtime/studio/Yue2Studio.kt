@@ -414,16 +414,26 @@ class Yue2Studio(private val app: Context, private val diag: Diagnostics, privat
 
     private var kept = false
 
-    /** Tells the host whether the process must stay alive, and the one-line status, when either changes. */
-    private fun keepAlive() {
+    /**
+     * Tells the host whether the process must stay alive, and the one-line status, when either changes. Idle counts only
+     * after [IDLE_MS]: a queued song starting goes from one job to the next, and a foreground service stopped in between
+     * may not be started again while the host is in the background.
+     */
+    private fun keepAlive(settled: Boolean = false) {
+        main.removeCallbacks(idleCheck)
+        if (!keepAlive && kept && !settled) { main.postDelayed(idleCheck, IDLE_MS); return }
         val active = keepAlive
         val status = statusLine()
         if (active == kept && (!active || status == keptStatus)) return
+        if (active != kept) diag.info("keep_alive", if (active) "work started: keep the app alive" else "idle: let the app rest",
+            mapOf("running" to generationRunning, "transfer" to transferRunning, "queued" to library.queued().size, "held" to queueHeld))
         kept = active
         keptStatus = status
         host.keepAlive(active, status)
     }
     private var keptStatus = ""
+    private val idleCheck = Runnable { keepAlive(settled = true) }
+    private companion object { const val IDLE_MS = 2_000L }
 
     /** One line for the keep-alive notification. */
     fun statusLine(): String = when {

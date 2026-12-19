@@ -51,7 +51,7 @@ class LabApp : Application(), com.postcog.yue2.runtime.studio.Yue2Host {
         when {
             active && !keptAlive -> KeepAliveService.start(this, jobs)
             active -> KeepAliveService.update(this, jobs)
-            else -> KeepAliveService.stopIfIdle(this, jobs)
+            else -> stopService(android.content.Intent(this, KeepAliveService::class.java))
         }
         keptAlive = active
     }
