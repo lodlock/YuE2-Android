@@ -315,6 +315,44 @@ heard the 165.2 s song: instrumental outro, then the chorus came back at 2:42 an
     stops and restarts the service, which Android may refuse in the background), and each change is logged as
     `keep_alive`. Phone: queued while hot with the app in the background, the song started by itself, the service was on
     from queueing to the end and stopped after. Test songs deleted; length set back to 192 s.
+- **Sixteenth round (2026-12-18): Hexagon licensing audit.** docs/licensing/HEXAGON.md lists every component of the
+  four DSP libraries and `libyue2engine.so` (DWARF of a `-g` rebuild, linker map, dependency lists).
+  - Resolvable with Qualcomm's open source: QAIC glue (BSD-3-Clause-Clear; the SDK's `qaic` is the same 01.00.51), the
+    only SDK function with its own code (`_HAP_debug_v2`, identical in qualcomm/fastrpc, BSD-3-Clause) and all CPU-side
+    headers; `is_CDSP` / `domain*.h` by a few lines of our own.
+  - Unresolved: inlined helpers from proprietary DSP headers (HAP_compute_res, HAP_dcvs, HAP_etm_config, HAP_perf,
+    QuRT thread attributes), `initS.o`/`finiS.o`, a `math.h` helper and the compiler's output terms. The SDK agreement
+    is not in the CI package (repackage.sh deletes PDFs and docs).
+  - SDK is Community Edition 6.7.0.0 (its json says 6.7.0.1). NOTICE now carries QAIC's BSD-3-Clause-Clear text.
+  - The app is not Snapdragon-only: the NPU is optional, FastRPC missing means a logged CPU fallback (untested on a
+    non-Qualcomm phone).
+  - Next: with the owner's OK install GHC 9.10.3 in WSL, build QAIC at `a66a001`, regenerate and diff; experimental
+    build with fastrpc headers in a separate folder; phone run. Clearance stays PENDING.
+  - GenieX alternative (docs/licensing/GENIEX.md): AAR 0.13.0 ships libggml-htp-v73..v85 built with the same Hexagon
+    Clang 21.0.04 (so the same SDK pieces), no licence files inside, POM = BSD-3-Clause + Qualcomm Terms of Use (website
+    terms restricting distribution). Not compatible directly: GenieX's op numbering differs (RMS_NORM_MUL_GLU inserted,
+    no SIN). Usable only with GenieX's whole ggml set (public ggml headers are identical). Not benchmarked (not cleared).
+    QAIRT/QNN libraries in the AAR are proprietary and out of scope. Next: the owner asks Qualcomm the question in
+    GENIEX.md.
+- **Seventeenth round (2026-12-19): open Hexagon backend, branch `hexagon-open` (separate worktree, from `6d59191`).**
+  Goal from the owner: an NPU backend built with no Hexagon SDK file, library or tool. The shipping build is untouched.
+  State is in `tools/hexagon-open/README.md` on that branch. Nothing there has run on the phone yet.
+  - lightforge-hvx (MIT, `18022c0`) builds for v81 with the open llvm-project 23.1.6 Hexagon toolchain, ready to push.
+  - The `yhx` probe (`tools/hexagon-open/probe`, MIT, hand-written FastRPC as lightforge) tests the OS symbols the
+    unsigned PD resolves, VTCM, QuRT threads + HVX locks, a 64 KiB user DMA DDR->VTCM, and an fp16 HMX 32x32x32 tile
+    with and without a DCVS v2 vote. Built with 23.1.6 (no HMX) and with LLVM main at pin `68cfe8c4` (`YHX_HMX=1`).
+    Run: `probe/run_on_phone.sh` (uses `/data/local/tmp/yhx`, delete afterwards).
+  - HMX: 23.1.6 rejects `-mhmx`; LLVM main encodes **every** HMX form ggml uses (fp16 and int8 W8A8) plus the DMA,
+    `dccleaninva` and `upcycle` instructions byte-identically to the SDK's clang 21.0.04 (`probe/hmx_encodings.S`).
+    So the int8 path is not lost on the assembler side; the open build must pin and build an llvm-project main commit.
+  - ggml-htp compiled `-fsyntax-only` with empty SDK headers + fastrpc BSD headers: no compiler feature missing; the gaps
+    are only OS declarations (list in the README). No open declaration: `HAP_power_request_t` (DCVS v3, HMX v2 vote),
+    `HAP_mem_request` / `HAP_mmap2` flags, `qurt_mem_cache_clean` constants; signatures to verify: `qurt_futex_*`,
+    `qurt_sysenv_get_max_hw_threads`, `compute_resource_*hmx*`.
+  - Next (phone): run lightforge's bench, then the probe (both builds), then on the current build a short song with
+    `GGML_HEXAGON_MM_SELECT=2` to price the fp16-only fallback. If HMX runs without the v3 vote, write the open shim
+    headers and port ggml-htp (keep SIN), hand-written `htp_iface` marshalling, SDK-free reproducible build, compare
+    output and speed with the shipping build before replacing it.
 - **Other YuE2 apps (read for ideas, no code taken):** YuE2 Studio has nothing for a singing outro beyond its tags. YuE2-ComfyUI
   (Apache-2.0) measured that one empty bar at the end of a score cuts singing past it from 5 of 18 to 7 of 64 songs,
   and redraws single sections with the model choosing the join: useful for section regeneration. The "min tokens"

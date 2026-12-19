@@ -1,7 +1,7 @@
 # YuE2-Android
 
 Offline [YuE2](https://github.com/multimodal-art-projection/YuE) song generation on Android
-Snapdragon phones, using the Hexagon NPU where it can. It is built as reusable libraries so it
+arm64 Android phones, using the Hexagon NPU on Snapdragon phones where it can (other phones use the CPU). It is built as reusable libraries so it
 can later become LODNARB's music module.
 
 What sets it apart: you can give YuE2 **your lyrics and your own ABC melody at the same time**,

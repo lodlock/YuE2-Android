@@ -10,6 +10,7 @@ Where things are and where each kind of record lives. Branch: `claude/vibrant-cl
 | Known bugs and open issues | [docs/BUGS.md](docs/BUGS.md) |
 | Phone install / test / report steps | [docs/TESTING.md](docs/TESTING.md) |
 | Using YuE2 as a module (host API) | [docs/MODULE.md](docs/MODULE.md) |
+| Hexagon NPU licensing audit (per component) | [docs/licensing/HEXAGON.md](docs/licensing/HEXAGON.md), GenieX alternative: [docs/licensing/GENIEX.md](docs/licensing/GENIEX.md) |
 | Third-party attribution | [NOTICE](NOTICE), [third_party/](third_party) |
 | Dev signing key (public, dev only) | [keystore/README.md](keystore/README.md) |
 

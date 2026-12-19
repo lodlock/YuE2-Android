@@ -35,11 +35,33 @@ cpp-httplib (vendor/, MIT) is in the submodule but not compiled into the app.
 
 NPU backend: ggml-hexagon (third_party/yue2.cpp/ggml/src/ggml-hexagon, MIT, The ggml authors) is
 compiled into libyue2engine.so, and its DSP half into libggml-htp-v73/v75/v79/v81.so, using the
-Qualcomm Hexagon SDK 6.7.0.1 (Hexagon Tools 21.0.04) from the public Snapdragon toolchain image
-ghcr.io/snapdragon-toolchain/arm64-android (v0.8, pinned by digest in the CI workflow). The DSP
-libraries link SDK runtime components; the SDK's NOTICE says its use is "subject to the terms of
-your license from Qualcomm". Distribution clearance for these DSP libraries is PENDING (see
-docs/ROADMAP.md). No Hexagon SDK files are stored in this repository.
+Qualcomm Hexagon SDK Community Edition 6.7.0.0 (its hexagon_sdk.json says 6.7.0.1; Hexagon Tools
+21.0.04) from the public Snapdragon toolchain image ghcr.io/snapdragon-toolchain/arm64-android
+(v0.8, pinned by digest in the CI workflow). The DSP libraries contain small pieces from SDK headers
+and two startup objects of the Hexagon tools; the SDK's NOTICE says its use is "subject to the terms
+of your license from Qualcomm". Distribution clearance for these DSP libraries is PENDING; what is in
+them and what is unresolved is listed in docs/licensing/HEXAGON.md. No Hexagon SDK files are stored
+in this repository.
+
+The FastRPC glue (htp_iface_skel.c, htp_iface_stub.c, htp_iface.h) is generated at build time from
+ggml's htp_iface.idl by QAIC 01.00.51 and contains code from QAIC's templates
+(https://github.com/qualcomm/QAIC):
+
+  Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
+  SPDX-License-Identifier: BSD-3-Clause-Clear
+
+  Redistribution and use in source and binary forms, with or without modification, are permitted
+  (subject to the limitations in the disclaimer below) provided that the following conditions are
+  met: redistributions of source code must retain the above copyright notice, this list of
+  conditions and the following disclaimer; redistributions in binary form must reproduce the above
+  copyright notice, this list of conditions and the following disclaimer in the documentation
+  and/or other materials provided with the distribution; neither the name of Qualcomm Technologies,
+  Inc. nor the names of its contributors may be used to endorse or promote products derived from
+  this software without specific prior written permission. NO EXPRESS OR IMPLIED LICENSES TO ANY
+  PARTY'S PATENT RIGHTS ARE GRANTED BY THIS LICENSE. THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT
+  HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES ARE DISCLAIMED. IN NO EVENT
+  SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DAMAGES ARISING IN ANY WAY OUT OF THE
+  USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 MODEL WEIGHTS ARE NOT PART OF THIS REPOSITORY. The YuE2 model weights (m-a-p) are licensed
 CC BY-NC 4.0: music generated with them is for non-commercial use.

@@ -25,7 +25,7 @@ android {
             }
         }
         ndk {
-            // Snapdragon phones only; the NPU path is arm64-only.
+            // arm64 phones of any make; the Hexagon NPU backend is optional (CPU fallback elsewhere).
             abiFilters += "arm64-v8a"
         }
     }

@@ -60,11 +60,15 @@ ABC with chords and `cot = melody` for one without. This is upstream behaviour, 
 ## Licences to keep in view
 
 - **Hexagon DSP libraries: distribution clearance PENDING.** The public APK includes
-  `libggml-htp-v73/v75/v79/v81.so`, built from MIT ggml-hexagon sources with Hexagon SDK 6.7.0.1
-  (owner's decision, 15 Dec 2026: "option 1"). The SDK NOTICE says use is "subject to the terms
-  of your license from Qualcomm" and has no explicit runtime redistribution clause. Precedent:
-  Qualcomm's own GenieX (BSD-3) and llama.cpp's Snapdragon release builds ship these libraries.
-  Before LODNARB or any store release, confirm the SDK licence terms (or get written clearance).
+  `libggml-htp-v73/v75/v79/v81.so`, built from MIT ggml-hexagon sources with Hexagon SDK Community Edition 6.7.0.0
+  (owner's decision, 15 Dec 2026: "option 1"). The per-component audit (18 Dec 2026) is in
+  [docs/licensing/HEXAGON.md](licensing/HEXAGON.md): the generated FastRPC glue is BSD-3-Clause-Clear (QAIC), the
+  logging helper and the CPU-side headers have BSD-3-Clause equivalents in qualcomm/fastrpc, but a few inlined helpers
+  from proprietary DSP headers, two compiler startup objects and the compiler's output terms still need the SDK
+  agreement (stripped from the CI package) or Qualcomm's written permission. llama.cpp's and GenieX's public builds
+  show normal usage, not permission. Needed before LODNARB or any store release.
+- **The NPU is optional.** The app is for compatible arm64 Android phones of any make; without Qualcomm's FastRPC
+  driver the engine falls back to the CPU (logged). Keep CPU, GPU and future vendors' backends possible.
 
 - Code here: MIT. Ported upstream files keep Apache-2.0 notices (see `NOTICE`).
 - **YuE2 model weights: CC BY-NC 4.0.** Songs made with them are for non-commercial use, and
