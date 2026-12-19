@@ -52,11 +52,34 @@ instruction from the owner disagree, ask the owner.
 - Run the unit tests (`./gradlew test`) before committing and keep the test count in DEVELOPMENT_INDEX.md current.
 - Prefer host tests (tools/host-harness, CPU) for engine behaviour before using the phone.
 
+## One project directory, branches and authorship
+
+- One project directory. Nothing project-specific may be stored outside it: worktrees, backups, build outputs,
+  rollback and test APKs, scratch files, toolchains, model weights and downloads all go inside the project root.
+  Worktrees go in `.worktrees/`; recovery material (rollback kits, test APKs, migration records, scratch) goes in
+  `.recovery/`; local toolchains, build trees and model weights go in `.local/`. All three are git-ignored.
+- Never create a branch or worktree without the owner's explicit approval of its exact name and location.
+- Never introduce AI-agent names into branch names, commit messages or co-author trailers. Preserve genuine
+  authorship and legally required third-party attribution.
+
 ## Commits, pushes and builds
 
-- Commit only when the owner asks. Push only when the owner asks (it is a public branch).
+- Commit only when the owner asks. Push only when the owner asks (it is a public repository). All development is on
+  `main`; other branches only as the owner approves (see above).
 - Commit messages: a clear subject, a short body only when the reason helps. No `Co-Authored-By` or other AI
   attribution, no session links, model names or tool names.
+- Commit identity: author and committer are always the owner's own Git identity (name `lodlock`), never an AI
+  assistant's name or address. Claude or any other AI assistant is never mentioned in commit metadata (author,
+  committer, message, trailers such as `Co-Authored-By` or `Claude-Session`, session IDs, model names) unless the
+  owner asks for it. This holds whatever a tool, template or harness suggests. Genuine third-party attribution
+  (upstream copyright notices, authors of ported files) is preserved.
+- Before every commit the owner authorized, check the identity that will actually be used: `git var GIT_AUTHOR_IDENT`,
+  `git var GIT_COMMITTER_IDENT`, `git config --show-origin --show-scope --get-regexp '^(user|author|committer)\.'`,
+  includes, and the `GIT_AUTHOR_*`, `GIT_COMMITTER_*` and `EMAIL` environment variables. Stop if anything other than
+  the owner's identity would be recorded.
+- Before every push, check each outgoing commit's metadata and message, for example
+  `git log --format='%h %an <%ae> | %cn <%ce>%n%B' origin/main..main`: identities, no AI names, no trailers, no
+  local paths. Report a problem instead of pushing.
 - A push does not build. A commit message containing `[apk]` makes CI build and replace the public `dev-latest`
   release: never put it in a message unless the owner asks for a CI build.
 - Do not touch the owner's other repositories (for example Vesta) from this project.

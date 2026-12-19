@@ -36,3 +36,7 @@ google-services.json
 
 # Exception: the deliberately public development signing key (see keystore/README.md).
 !keystore/dev-debug.jks
+
+.worktrees/
+.recovery/
+.local/

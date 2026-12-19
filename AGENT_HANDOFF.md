@@ -5,7 +5,7 @@
 Follow [AGENTS.md](AGENTS.md) (the rules for any agent, 18 Dec 2026). Read this section, then `DEVELOPMENT_INDEX.md`, `docs/BUGS.md`, `docs/ROADMAP.md` and
 `docs/TESTING.md`. Everything below this section is the evidence record, newest milestone first.
 
-**Branch:** `claude/vibrant-clarke-k5bcr7` (public repo). A push does **not** build or
+**Branch:** `main` (public repo; all development is on `main`). A push does **not** build or
 publish by itself (owner's decision, to save CI minutes).
 - Working where the project can be built locally: build there, install over adb, and do not use CI.
   The owner decides when a build deserves a release.
@@ -326,7 +326,7 @@ heard the 165.2 s song: instrumental outro, then the chorus came back at 2:42 an
   - SDK is Community Edition 6.7.0.0 (its json says 6.7.0.1). NOTICE now carries QAIC's BSD-3-Clause-Clear text.
   - The app is not Snapdragon-only: the NPU is optional, FastRPC missing means a logged CPU fallback (untested on a
     non-Qualcomm phone).
-  - Next: with the owner's OK install GHC 9.10.3 in WSL, build QAIC at `a66a001`, regenerate and diff; experimental
+  - Next: with the owner's OK install GHC 9.10.3, build QAIC at `a66a001`, regenerate and diff; experimental
     build with fastrpc headers in a separate folder; phone run. Clearance stays PENDING.
   - GenieX alternative (docs/licensing/GENIEX.md): AAR 0.13.0 ships libggml-htp-v73..v85 built with the same Hexagon
     Clang 21.0.04 (so the same SDK pieces), no licence files inside, POM = BSD-3-Clause + Qualcomm Terms of Use (website
@@ -374,6 +374,49 @@ heard the 165.2 s song: instrumental outro, then the chorus came back at 2:42 an
     42 more match Qualcomm-bannered files and sit in Qualcomm-authored MIT ggml files. Assessed low risk, not cleared.
   - Next (phone): lightforge bench; probe (both builds, `run_on_phone.sh`); hybrid APK short fixed-seed song vs build
     45 (tokens, audio, step time, ggml log). Then host side without the SDK, v73/v75/v79, full SDK-free APK.
+- **Nineteenth round (2026-12-19): first phone session of the open backend (branch `hexagon-open`; work committed
+  locally as `00928c3`, today's changes uncommitted).** Details and full hashes in `tools/hexagon-open/README.md`.
+  - Guessed declarations removed or isolated before testing: no `HAP_mmap2`/`HAP_munmap2` (the open library maps
+    with tinygrad's exact `HAP_mmap` prototype; ggml caps buffers at 1 GiB); the sysenv struct read is guarded
+    (3..32, else stops with an error); the probe now uses the library's own power requests and cache code and runs
+    ggml's exact compute-resource sequence. Open library rebuilt: SHA-256 `9b03504f...b159a08`, reproducible.
+  - Found: ggml enables extended mappings (DMA64) by default on v81 and the app does not set
+    `GGML_HEXAGON_DMA64`, so build 45's host code needs `GGML_HEXAGON_DMA64=0` with the open library (it refuses
+    extended buffers with an error).
+  - Phone (thermal 0 throughout): lightforge bench OK; probe INFO/THREADS/DMA/compute-resource/power/coherence all
+    pass. The ranged cache maintenance is required (60,864 of 65,536 words stale without it) and exact with it; it
+    costs about 158 us per 4 MiB each way.
+  - **Blocker: `compute_resource_hmx_lock` returns 4** in every power mode (DSP log: `HAP_compute_res_hmx_lock:
+    failed 4`), so neither HMX known-answer test ran. Unknown whether build 45 gets the lock in the app: ggml runs
+    its HMX kernels without the lock when it fails, and its hwinfo "hmx 1" is a constant.
+  - Rollback kit kept outside the repo (build 45 APK, SHA-256 equal to the installed one, data inventory without
+    file names, on-phone settings copy); app data checked unchanged after the session. Test APKs built, both with
+    `wrap.sh` setting `GGML_HEXAGON_DMA64=0 GGML_HEXAGON_NHMX=0`: control (SDK DSP library) and hybrid (open one).
+    Neither has been installed.
+  - Next: one short TEST-river song on build 45 with the DSP log (HMX lock?); then control vs hybrid, same short
+    fixed-seed song. Both need the owner's go-ahead because "Use in app" replaces the in-progress inputs.
+- **Twentieth round (2026-12-19): one project directory, outgoing-commit audit, development moved to `main`.**
+  - Layout (owner's rule, now in AGENTS.md): everything project-specific is inside the project root, in git-ignored
+    folders: `.worktrees/` (the `hexagon-open` worktree, moved with `git worktree move`), `.recovery/` (rollback kit,
+    test APKs, session scratch, migration records with before-hashes) and `.local/` (the Linux build clone, the
+    Hexagon SDK and JDK 21, the pinned LLVM main install plus an exact archive of its source and build trees, the
+    released LLVM 23.1.6 Hexagon toolchain, research clones, the host-test weights). Every file was hashed before
+    the move and checked after it; symlinks and directories compared; LLVM source+build archived (222,907
+    entries, `tar --compare` clean). The release toolchain has 8 header pairs differing only in case (unused Linux
+    netfilter headers); the folder cannot be case-sensitive, so those are kept in the original release archive
+    (SHA-256 matches the release list). Originals removed only after verification. The moved compilers, JDK and
+    SDK compiler run in place. Only general shared tools (Android SDK, Gradle cache) stay outside.
+  - Audit of the unpushed `278d9c2` and `3ddfdac`: owner's identity, no trailers, binaries, credentials or SDK files.
+    Found and fixed in this round's commit: NOTICE's QAIC licence text shortened the BSD-3-Clause-Clear disclaimer
+    (now QAIC's LICENSE.txt verbatim, checked by machine); one handoff line named the development environment.
+  - Published history: 22 of the 46 commits (15 Dec) are authored and committed as an AI assistant
+    (`noreply` address), against the owner's global Git policy. How to handle them is the owner's decision; nothing
+    is rewritten until then. AGENTS.md now enforces the policy: owner's identity only, identity checked (config
+    scopes, includes, environment) before each authorized commit, outgoing metadata and messages checked before push.
+  - Branches: local `main` fast-forwarded to `3ddfdac` (all hashes kept); development continues on `main`. The old
+    public branch is not pushed to and not yet deleted; `origin/main` is still the initial commit. CI triggers on
+    `main` only. `hexagon-open` (from `6d59191`) stays local with its commits and uncommitted work.
+  - Tests: 118 pass, 0 failures (run from the moved build clone with the moved JDK).
 - **Other YuE2 apps (read for ideas, no code taken):** YuE2 Studio has nothing for a singing outro beyond its tags. YuE2-ComfyUI
   (Apache-2.0) measured that one empty bar at the end of a score cuts singing past it from 5 of 18 to 7 of 64 songs,
   and redraws single sections with the model choosing the join: useful for section regeneration. The "min tokens"
@@ -669,7 +712,7 @@ Owner's song, 190 s, Q8_0, Sustained, one session (Automatic), 32 steps, chargin
 - Tools (`tools/README.md`): `tools/host-harness/run.sh` is the desktop engine build used for
   every host check above (now in the repo, paths portable; re-verified from a clean build: same
   MP3 as before, split 14 bit-identical); `tools/ggufsize.py` gives per-part GGUF sizes.
-- Owner's computer and phone: from now on a local Claude Code session can drive the OnePlus 15
+- Owner's computer and phone: from now on a local agent session can drive the OnePlus 15
   over adb. Never uninstall the app or install an APK signed with another key than
   `keystore/dev-debug.jks` (the installed models would be lost); NPU tests need an APK built with
   the Hexagon SDK (CI dev-latest, or `HEXAGON_SDK_ROOT` set locally).
@@ -689,7 +732,7 @@ Owner's song, 190 s, Q8_0, Sustained, one session (Automatic), 32 steps, chargin
 
 ## Milestone 3 record (engine on CPU)
 
-- **Branch:** `claude/vibrant-clarke-k5bcr7`. M3 commits: `c88fa88` (engine build, engine process,
+- **Branch:** the former development branch, now `main`. M3 commits: `c88fa88` (engine build, engine process,
   core engine/model code) and the app commit after it (model install, Generate UI).
 - **Engine:** `third_party/yue2.cpp` is a git submodule pinned at `1c5453a75dc8a52176dcb4dba21e5398bdd5e142`
   (MIT, 14 Dec 2026). Its `ggml` submodule is at `9b044a1dabb929ba14444fab3fdff5ddebe067ee`. It is
@@ -765,7 +808,7 @@ thermal status "none" throughout, battery 32.9 to 34.1 °C.
 
 ## Milestone 1 record
 
-- **Branch:** `claude/vibrant-clarke-k5bcr7` (default branch `main` is the untouched initial commit).
+- **Branch:** the former development branch, now `main` (at the time `main` was the untouched initial commit).
 - **Work:** see the commit log on this branch; the milestone-1 commit is the first one after `27173cd`.
 - **Target device:** OnePlus 15 (CPH2749), Android 16 / API 36, SM8850 (Snapdragon 8 Elite Gen 5),
   Adreno 840, Hexagon v81. Taken from the owner's LODNARB project reference, 14 Dec 2026. Not

@@ -5,7 +5,7 @@ name: Build test APK
 # "Run workflow" button needs this file on the default branch.)
 on:
   push:
-    branches: [main, "claude/**"]
+    branches: [main]
   workflow_dispatch:
 
 permissions:

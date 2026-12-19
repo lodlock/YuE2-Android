@@ -1,6 +1,6 @@
 # Development index
 
-Where things are and where each kind of record lives. Branch: `claude/vibrant-clarke-k5bcr7`.
+Where things are and where each kind of record lives. Branch: `main`.
 
 | Record | File |
 |---|---|
