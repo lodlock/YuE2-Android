@@ -4,6 +4,7 @@ Where things are and where each kind of record lives. Branch: `claude/vibrant-cl
 
 | Record | File |
 |---|---|
+| Rules for any agent working here | [AGENTS.md](AGENTS.md) |
 | Latest state, exact results, next action | [AGENT_HANDOFF.md](AGENT_HANDOFF.md) |
 | Plan, engine research, licences | [docs/ROADMAP.md](docs/ROADMAP.md) |
 | Known bugs and open issues | [docs/BUGS.md](docs/BUGS.md) |

@@ -2,7 +2,7 @@
 
 ## Pick up here (updated 16 Dec 2026)
 
-Read this section, then `DEVELOPMENT_INDEX.md`, `docs/BUGS.md`, `docs/ROADMAP.md` and
+Follow [AGENTS.md](AGENTS.md) (the rules for any agent, 18 Dec 2026). Read this section, then `DEVELOPMENT_INDEX.md`, `docs/BUGS.md`, `docs/ROADMAP.md` and
 `docs/TESTING.md`. Everything below this section is the evidence record, newest milestone first.
 
 **Branch:** `claude/vibrant-clarke-k5bcr7` (public repo). A push does **not** build or
